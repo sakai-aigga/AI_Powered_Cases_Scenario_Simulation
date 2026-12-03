@@ -1,0 +1,89 @@
+{% extends 'base.html' %}
+
+{% block head %}
+<title>Performance History</title>
+{% endblock %}
+
+{% block body %}
+<div class="dashboard-body">
+    <header class="navbar">
+        <div class="nav-content">
+            <div class="brand">
+                <a href="{{ url_for('auth.dashboard') }}">Case Simulation Platform</a>
+                <span class="brand-divider">/</span>
+                <span class="brand-context">Performance History</span>
+            </div>
+            <div class="user-menu">
+                <span class="user-name">{{ user.full_name or user.email }}</span>
+                <span class="user-role-label">({{ user.role|capitalize }})</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="layout-with-sidebar">
+        {% include 'components/nav_bar.html' %}
+        <main class="main-content-flow">
+            <div class="page-title-row">
+                <div>
+                    <h1>My Performance History</h1>
+                    <p class="text-muted">Review completed case simulations, Simple Additive Weighting (SAW) scores, transcripts, and instructor feedback.</p>
+                </div>
+            </div>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+            <div class="alerts">
+                {% for category, message in messages %}
+                <div class="alert alert-{{ category }}">{{ message }}</div>
+                {% endfor %}
+            </div>
+            {% endif %}
+            {% endwith %}
+
+            <section class="panel">
+                <div class="panel-body" style="overflow-x: auto;">
+                    {% if sessions %}
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Scenario</th>
+                                <th>Status</th>
+                                <th>SAW Score</th>
+                                <th>Instructor Score</th>
+                                <th>Completed</th>
+                                <th>Report</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for s in sessions %}
+                            <tr>
+                                <td><strong>{{ s.scenario.title if s.scenario else '-' }}</strong></td>
+                                <td><span class="status-badge badge-{{ s.status }}">{{ s.status|replace('_', ' ')|capitalize }}</span></td>
+                                <td>{{ "%.2f"|format(s.saw_final_score) ~ '%' if s.saw_final_score is not none else '-' }}</td>
+                                <td>
+                                    {% if s.reviews and s.reviews[0].adjusted_score is not none %}
+                                    <strong>{{ "%.2f"|format(s.reviews[0].adjusted_score) }}%</strong>
+                                    {% else %}
+                                    <span class="text-muted">Pending Review</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ s.completed_at.strftime('%Y-%m-%d %H:%M') if s.completed_at else '-' }}</td>
+                                <td>
+                                    <a href="{{ url_for('student.session_report', session_id=s.session_id) }}" class="btn-action">View Report &amp; Transcript</a>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% else %}
+                    <div class="empty-state">
+                        <p>You have not completed any case simulations yet.</p>
+                        <a href="{{ url_for('student.active_simulations') }}" class="btn btn-primary" style="width: auto; margin-top: 12px;">Browse Active Simulations</a>
+                    </div>
+                    {% endif %}
+                </div>
+            </section>
+        </main>
+    </div>
+</div>
+{% endblock %}
