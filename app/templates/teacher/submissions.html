@@ -1,0 +1,92 @@
+{% extends 'base.html' %}
+
+{% block head %}
+<title>Student Submissions</title>
+{% endblock %}
+
+{% block body %}
+<div class="dashboard-body">
+    <header class="navbar">
+        <div class="nav-content">
+            <div class="brand">
+                <a href="{{ url_for('auth.dashboard') }}">Case Simulation Platform</a>
+                <span class="brand-divider">/</span>
+                <span class="brand-context">Student Submissions</span>
+            </div>
+            <div class="user-menu">
+                <span class="user-name">{{ user.full_name or user.email }}</span>
+                <span class="user-role-label">(Teacher)</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="layout-with-sidebar">
+        {% include 'components/nav_bar.html' %}
+        <main class="main-content-flow">
+            <div class="page-title-row">
+                <div>
+                    <h1>Student Submissions &amp; Session Logs</h1>
+                    <p class="text-muted">Inspect simulation transcripts, deterministic FSM states, SAW evaluation scores, and submit final instructor reviews.</p>
+                </div>
+            </div>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+            <div class="alerts">
+                {% for category, message in messages %}
+                <div class="alert alert-{{ category }}">{{ message }}</div>
+                {% endfor %}
+            </div>
+            {% endif %}
+            {% endwith %}
+
+            <section class="panel">
+                <div class="panel-body" style="overflow-x: auto;">
+                    {% if sessions %}
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Student</th>
+                                <th>Scenario</th>
+                                <th>Current Milestone</th>
+                                <th>Status</th>
+                                <th>SAW Score</th>
+                                <th>Reviewed Score</th>
+                                <th>Started</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for s in sessions %}
+                            <tr>
+                                <td><strong>{{ s.student.full_name if s.student else '-' }}</strong></td>
+                                <td>{{ s.scenario.title if s.scenario else '-' }}</td>
+                                <td>{{ s.current_state.name if s.current_state else '-' }}</td>
+                                <td><span class="status-badge badge-{{ s.status }}">{{ s.status|replace('_', ' ')|capitalize }}</span></td>
+                                <td>{{ "%.2f"|format(s.saw_final_score) ~ '%' if s.saw_final_score is not none else 'Pending' }}</td>
+                                <td>
+                                    {% if s.reviews and s.reviews[0].adjusted_score is not none %}
+                                    <strong>{{ "%.2f"|format(s.reviews[0].adjusted_score) }}%</strong>
+                                    {% else %}
+                                    <span class="text-muted">&mdash;</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ s.started_at.strftime('%Y-%m-%d %H:%M') if s.started_at else '-' }}</td>
+                                <td>
+                                    <a href="{{ url_for('teacher.review_submission', session_id=s.session_id) }}" class="btn-action">Inspect &amp; Review</a>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% else %}
+                    <div class="empty-state">
+                        <p>No student simulation sessions recorded for your scenarios yet.</p>
+                    </div>
+                    {% endif %}
+                </div>
+            </section>
+        </main>
+    </div>
+</div>
+{% endblock %}

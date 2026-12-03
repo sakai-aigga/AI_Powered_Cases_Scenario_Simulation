@@ -1,0 +1,136 @@
+{% extends 'base.html' %}
+
+{% block head %}
+<title>Submission Review - {{ sim_session.scenario.title }}</title>
+{% endblock %}
+
+{% block body %}
+<div class="dashboard-body">
+    <header class="navbar">
+        <div class="nav-content">
+            <div class="brand">
+                <a href="{{ url_for('auth.dashboard') }}">Case Simulation Platform</a>
+                <span class="brand-divider">/</span>
+                <span class="brand-context">Submission Review</span>
+            </div>
+            <div class="user-menu">
+                <span class="user-name">{{ user.full_name or user.email }}</span>
+                <span class="user-role-label">(Teacher)</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="layout-with-sidebar">
+        {% include 'components/nav_bar.html' %}
+        <main class="main-content-flow">
+            <div class="page-title-row" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                <div>
+                    <h1>{{ sim_session.scenario.title }}</h1>
+                    <p class="text-muted">Student: <strong>{{ sim_session.student.full_name }}</strong> ({{ sim_session.student.email }}) &bull; Status: {{ sim_session.status|replace('_', ' ')|capitalize }}</p>
+                </div>
+                <a href="{{ url_for('teacher.submissions') }}" class="btn btn-secondary">Back to Submissions</a>
+            </div>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+            <div class="alerts">
+                {% for category, message in messages %}
+                <div class="alert alert-{{ category }}">{{ message }}</div>
+                {% endfor %}
+            </div>
+            {% endif %}
+            {% endwith %}
+
+            <div class="dashboard-grid">
+                <!-- SAW Evaluation Breakdown -->
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>SAW Rubric Evaluation</h2>
+                        <p class="text-muted">Computed Final Score: <strong>{{ "%.2f"|format(sim_session.saw_final_score) ~ '%' if sim_session.saw_final_score is not none else 'In Progress' }}</strong></p>
+                    </div>
+                    <div class="panel-body" style="overflow-x: auto;">
+                        {% if criterion_scores %}
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Criterion</th>
+                                    <th>Weight (w<sub>i</sub>)</th>
+                                    <th>Raw Value</th>
+                                    <th>Normalized (r<sub>i</sub>)</th>
+                                    <th>Weighted</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for cs in criterion_scores %}
+                                <tr>
+                                    <td>{{ cs.criterion.name }}</td>
+                                    <td>{{ "%.2f"|format(cs.criterion.weight) }}</td>
+                                    <td>{{ "%.2f"|format(cs.raw_value) }}</td>
+                                    <td>{{ "%.3f"|format(cs.normalized_value) }}</td>
+                                    <td><strong>{{ "%.3f"|format(cs.weighted_score) }}</strong></td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        {% else %}
+                        <p class="text-muted">SAW scores are computed once the student reaches a terminal state.</p>
+                        {% endif %}
+
+                        {% if session_vars %}
+                        <h3 style="font-size: 14px; margin-top: 18px; margin-bottom: 8px;">FSM Hidden Variable Values</h3>
+                        <ul class="var-summary-list">
+                            {% for sv in session_vars %}
+                            <li><strong>{{ sv.variable.var_name }}:</strong> {{ "%.2f"|format(sv.current_value) }} (Range: {{ "%.0f"|format(sv.variable.min_value) }}&ndash;{{ "%.0f"|format(sv.variable.max_value) }})</li>
+                            {% endfor %}
+                        </ul>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <!-- Instructor Human Review -->
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Instructor Review &amp; Feedback</h2>
+                        <p class="text-muted">Supplement the automated SAW score with instructor judgment and qualitative feedback.</p>
+                    </div>
+                    <div class="panel-body">
+                        {% set latest_review = sim_session.reviews[0] if sim_session.reviews else None %}
+                        <form method="POST" action="{{ url_for('teacher.review_submission', session_id=sim_session.session_id) }}" class="auth-form">
+                            <div class="form-group">
+                                <label for="adjusted_score">Final Adjusted Score (0 - 100, optional)</label>
+                                <input type="number" step="0.01" min="0" max="100" id="adjusted_score" name="adjusted_score" class="form-control" value="{{ latest_review.adjusted_score if latest_review and latest_review.adjusted_score is not none else '' }}">
+                            </div>
+                            <div class="form-group">
+                                <label for="feedback">Qualitative Feedback for Student</label>
+                                <textarea id="feedback" name="feedback" rows="5" class="form-control" placeholder="Provide feedback on the student's decision path and reasoning...">{{ latest_review.feedback if latest_review and latest_review.feedback else '' }}</textarea>
+                            </div>
+                            <button type="submit" class="btn btn-primary" style="width: auto;">Save Review</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Full Dialogue Transcript -->
+            <section class="panel" style="margin-top: 20px;">
+                <div class="panel-header">
+                    <h2>Complete Simulation Transcript</h2>
+                </div>
+                <div class="panel-body">
+                    <div class="transcript-log">
+                        {% for msg in messages %}
+                        <div class="transcript-item transcript-{{ msg.sender }}">
+                            <div class="transcript-meta">
+                                <strong>{{ 'Student' if msg.sender == 'student' else 'AI Persona' }}</strong>
+                                <span>&bull; Stage: {{ msg.state.name if msg.state else '-' }}</span>
+                                <span>&bull; {{ msg.timestamp.strftime('%H:%M:%S') if msg.timestamp else '' }}</span>
+                            </div>
+                            <div class="transcript-content">{{ msg.content }}</div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+</div>
+{% endblock %}
