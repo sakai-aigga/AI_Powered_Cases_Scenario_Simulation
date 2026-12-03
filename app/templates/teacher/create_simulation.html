@@ -1,0 +1,563 @@
+{% extends 'base.html' %}
+
+{% block head %}
+<title>Create Simulation - Scenario Studio</title>
+{% endblock %}
+
+{% block body %}
+<div class="dashboard-body">
+    <header class="navbar">
+        <div class="nav-content">
+            <div class="brand">
+                <a href="{{ url_for('auth.dashboard') }}">Case Simulation Platform</a>
+                <span class="brand-divider">/</span>
+                <span class="brand-context">Create Simulation</span>
+            </div>
+            <div class="user-menu">
+                <span class="user-name">{{ user.full_name or user.email }}</span>
+                <span class="user-role-label">(Teacher)</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="layout-with-sidebar">
+        {% include 'components/nav_bar.html' %}
+
+        <main class="main-content-flow">
+            <div class="page-title-row">
+                <div>
+                    <h1>Scenario Authoring Studio</h1>
+                    <p class="text-muted">Describe your case scenario or upload study material to generate an editable FSM graph, hidden variables, and weighted SAW rubric.</p>
+                </div>
+            </div>
+
+            <div id="studioAlert" class="alert" style="display: none;"></div>
+
+            <!-- Section 1: Chatbot Authoring Assistant -->
+            <section class="panel chatbot-panel">
+                <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                    <div>
+                        <h2>AI Scenario Drafting Assistant</h2>
+                        <p class="text-muted" style="margin-top: 2px;">Chat to draft or refine states, transitions, and criteria. Nothing is published until you review and save below.</p>
+                    </div>
+                    <span id="materialTag" class="file-attached-label" style="display: none;"></span>
+                </div>
+
+                <div class="chat-thread" id="authorChatThread">
+                    <div class="chat-msg chat-msg-assistant">
+                        <div class="chat-msg-sender">Drafting Assistant</div>
+                        <div class="chat-msg-body">
+                            Tell me the case study topic, stakeholder roles, or dilemma you want students to practice—or attach a PDF, DOCX, PPTX, or TXT case document (max 20 MB). I will draft the Finite State Machine states, transition intents, hidden variables, and SAW rubric for you to edit.
+                        </div>
+                    </div>
+                </div>
+
+                <form id="authorChatForm" class="chatbot-input-bar" enctype="multipart/form-data">
+                    <div class="chatbot-upload-row">
+                        <label for="materialFileInput" class="btn btn-secondary btn-sm-upload">
+                            Attach Case File (PDF, DOCX, PPTX, TXT)
+                        </label>
+                        <input type="file" id="materialFileInput" name="material" accept=".pdf,.docx,.pptx,.txt" style="display: none;" onchange="handleFileSelect(this)">
+                        <span id="selectedFileName" class="text-muted" style="font-size: 12.5px;">No file selected</span>
+                    </div>
+                    <div class="chatbot-prompt-row">
+                        <textarea id="chatPromptInput" name="prompt" rows="2" class="form-control" placeholder="e.g., Create a hospital budget negotiation simulation where the student plays a department head negotiating with the CFO across 3 milestones...">{{ initial_prompt or '' }}</textarea>
+                        <button type="submit" id="chatSendBtn" class="btn btn-primary" style="width: auto; margin-top: 0; white-space: nowrap;">Send &amp; Draft</button>
+                    </div>
+                </form>
+            </section>
+
+            <!-- Section 2: Editable Scenario Draft Workbench -->
+            <section class="panel workbench-panel" style="margin-top: 24px;">
+                <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                    <div>
+                        <h2>Scenario Structure &amp; Rubric Editor</h2>
+                        <p class="text-muted" style="margin-top: 2px;">Review and adjust every parameter before saving as Draft or publishing to students.</p>
+                    </div>
+                    <div class="button-group" style="margin-top: 0;">
+                        <button type="button" class="btn btn-secondary" onclick="saveScenario('draft')">Save Draft</button>
+                        <button type="button" class="btn btn-primary" style="width: auto; margin-top: 0;" onclick="saveScenario('published')">Publish Scenario</button>
+                    </div>
+                </div>
+
+                <div class="panel-body">
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="scenarioTitle">Scenario Title</label>
+                            <input type="text" id="scenarioTitle" class="form-control" maxlength="255" placeholder="Enter scenario title">
+                        </div>
+                        <div class="form-group">
+                            <label>Current Status</label>
+                            <div style="padding: 8px 0; font-size: 13.5px; color: #475569;">
+                                <span id="scenarioStatusDisplay">New Draft</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-group" style="margin-top: 12px;">
+                        <label for="scenarioDescription">Scenario Overview &amp; Student Brief</label>
+                        <textarea id="scenarioDescription" rows="3" class="form-control" placeholder="Describe the case background and student objective..."></textarea>
+                    </div>
+
+                    <hr class="section-divider">
+
+                    <!-- Hidden Scenario Variables -->
+                    <div class="sub-section-header">
+                        <div>
+                            <h3>1. Hidden FSM Variables</h3>
+                            <p class="text-muted">Tracked deterministically across turns (not shown as raw numbers to students during chat).</p>
+                        </div>
+                        <button type="button" class="btn btn-secondary btn-sm-action" onclick="addVariableRow()">+ Add Variable</button>
+                    </div>
+                    <div style="overflow-x: auto;">
+                        <table class="data-table editor-table" id="variablesTable">
+                            <thead>
+                                <tr>
+                                    <th>Variable Name</th>
+                                    <th>Initial Default</th>
+                                    <th>Min Bound</th>
+                                    <th>Max Bound</th>
+                                    <th style="width: 70px;">Remove</th>
+                                </tr>
+                            </thead>
+                            <tbody id="variablesBody"></tbody>
+                        </table>
+                    </div>
+
+                    <hr class="section-divider">
+
+                    <!-- FSM States -->
+                    <div class="sub-section-header">
+                        <div>
+                            <h3>2. Finite State Machine States (S)</h3>
+                            <p class="text-muted">Define exactly one Initial state, intermediate milestones, and at least one Terminal state.</p>
+                        </div>
+                        <button type="button" class="btn btn-secondary btn-sm-action" onclick="addStateRow()">+ Add State</button>
+                    </div>
+                    <div id="statesContainer" class="cards-stack"></div>
+
+                    <hr class="section-divider">
+
+                    <!-- FSM Transitions -->
+                    <div class="sub-section-header">
+                        <div>
+                            <h3>3. Intent Transitions (&Sigma; &amp; &delta;)</h3>
+                            <p class="text-muted">Map closed intent labels to state transitions and hidden variable deltas (JSON, e.g. <code>{"Trust": 10}</code>).</p>
+                        </div>
+                        <button type="button" class="btn btn-secondary btn-sm-action" onclick="addTransitionRow()">+ Add Transition</button>
+                    </div>
+                    <div style="overflow-x: auto;">
+                        <table class="data-table editor-table" id="transitionsTable">
+                            <thead>
+                                <tr>
+                                    <th>From State</th>
+                                    <th>Intent Trigger Label</th>
+                                    <th>To State</th>
+                                    <th>Variable Mutations (JSON)</th>
+                                    <th style="width: 70px;">Remove</th>
+                                </tr>
+                            </thead>
+                            <tbody id="transitionsBody"></tbody>
+                        </table>
+                    </div>
+
+                    <hr class="section-divider">
+
+                    <!-- SAW Rubric Criteria -->
+                    <div class="sub-section-header">
+                        <div>
+                            <h3>4. SAW Evaluation Rubric Criteria</h3>
+                            <p class="text-muted">Weights must sum to <strong>1.00</strong>. Each criterion evaluates one hidden variable as Benefit (higher is better) or Cost (lower is better).</p>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 12px;">
+                            <span id="weightSumBadge" class="weight-badge">Total Weight: 0.00</span>
+                            <button type="button" class="btn btn-secondary btn-sm-action" onclick="addCriterionRow()">+ Add Criterion</button>
+                        </div>
+                    </div>
+                    <div style="overflow-x: auto;">
+                        <table class="data-table editor-table" id="rubricTable">
+                            <thead>
+                                <tr>
+                                    <th>Criterion Name</th>
+                                    <th>Weight (0 - 1)</th>
+                                    <th>Linked Variable</th>
+                                    <th>Type</th>
+                                    <th style="width: 70px;">Remove</th>
+                                </tr>
+                            </thead>
+                            <tbody id="rubricBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+</div>
+
+<script>
+    const INITIAL_DRAFT = {{ existing_draft | tojson | safe if existing_draft else 'null' }};
+    const AUTO_PROMPT = {{ initial_prompt | tojson | safe if initial_prompt else '""' }};
+
+    let currentScenarioId = INITIAL_DRAFT ? INITIAL_DRAFT.scenario_id : null;
+    let extractedMaterialText = "";
+    let pendingMaterialInfo = null;
+
+    function showStudioAlert(msg, type = 'error') {
+        const box = document.getElementById('studioAlert');
+        box.className = 'alert alert-' + type;
+        box.textContent = msg;
+        box.style.display = 'block';
+        box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function appendChatMessage(senderLabel, text, isUser = false) {
+        const thread = document.getElementById('authorChatThread');
+        const msgDiv = document.createElement('div');
+        msgDiv.className = 'chat-msg ' + (isUser ? 'chat-msg-user' : 'chat-msg-assistant');
+
+        const senderEl = document.createElement('div');
+        senderEl.className = 'chat-msg-sender';
+        senderEl.textContent = senderLabel;
+
+        const bodyEl = document.createElement('div');
+        bodyEl.className = 'chat-msg-body';
+        bodyEl.textContent = text;
+
+        msgDiv.appendChild(senderEl);
+        msgDiv.appendChild(bodyEl);
+        thread.appendChild(msgDiv);
+        thread.scrollTop = thread.scrollHeight;
+    }
+
+    function handleFileSelect(input) {
+        const label = document.getElementById('selectedFileName');
+        if (input.files && input.files.length > 0) {
+            const file = input.files[0];
+            if (file.size > 20 * 1024 * 1024) {
+                showStudioAlert('Selected file exceeds the 20 MB maximum size limit.', 'error');
+                input.value = '';
+                label.textContent = 'No file selected';
+                return;
+            }
+            label.textContent = file.name + ' (' + (file.size / 1024).toFixed(1) + ' KB)';
+        } else {
+            label.textContent = 'No file selected';
+        }
+    }
+
+    function createOptionList(values, selected) {
+        return values.map(v => `<option value="${escapeHtml(v)}" ${v === selected ? 'selected' : ''}>${escapeHtml(v)}</option>`).join('');
+    }
+
+    function escapeHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function getCurrentVariableNames() {
+        return Array.from(document.querySelectorAll('#variablesBody tr')).map(tr => tr.querySelector('.var-name').value.trim()).filter(Boolean);
+    }
+
+    function getCurrentStateNames() {
+        return Array.from(document.querySelectorAll('#statesContainer .state-editor-card')).map(card => card.querySelector('.state-name').value.trim()).filter(Boolean);
+    }
+
+    function syncDropdownReferences() {
+        const varNames = getCurrentVariableNames();
+        const stateNames = getCurrentStateNames();
+
+        document.querySelectorAll('.rubric-var-select').forEach(sel => {
+            const cur = sel.value;
+            sel.innerHTML = createOptionList(varNames, varNames.includes(cur) ? cur : (varNames[0] || ''));
+        });
+
+        document.querySelectorAll('.trans-from-select, .trans-to-select').forEach(sel => {
+            const cur = sel.value;
+            sel.innerHTML = createOptionList(stateNames, stateNames.includes(cur) ? cur : (stateNames[0] || ''));
+        });
+    }
+
+    function addVariableRow(data = {}) {
+        const tbody = document.getElementById('variablesBody');
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td><input type="text" class="form-control var-name" value="${escapeHtml(data.var_name || '')}" placeholder="e.g. Trust" onchange="syncDropdownReferences()"></td>
+            <td><input type="number" step="1" class="form-control var-default" value="${data.default_value ?? 50}"></td>
+            <td><input type="number" step="1" class="form-control var-min" value="${data.min_value ?? 0}"></td>
+            <td><input type="number" step="1" class="form-control var-max" value="${data.max_value ?? 100}"></td>
+            <td><button type="button" class="btn-action btn-danger" onclick="this.closest('tr').remove(); syncDropdownReferences();">Remove</button></td>
+        `;
+        tbody.appendChild(tr);
+        syncDropdownReferences();
+    }
+
+    function addStateRow(data = {}) {
+        const container = document.getElementById('statesContainer');
+        const idx = container.children.length;
+        const card = document.createElement('div');
+        card.className = 'state-editor-card';
+        const sType = data.state_type || (idx === 0 ? 'initial' : 'intermediate');
+        card.innerHTML = `
+            <div class="state-card-top">
+                <div class="form-group" style="flex: 2;">
+                    <label>State Name</label>
+                    <input type="text" class="form-control state-name" value="${escapeHtml(data.name || '')}" placeholder="e.g. Opening Briefing" onchange="syncDropdownReferences()">
+                </div>
+                <div class="form-group" style="flex: 1;">
+                    <label>State Type</label>
+                    <select class="form-control state-type">
+                        <option value="initial" ${sType === 'initial' ? 'selected' : ''}>Initial (S0)</option>
+                        <option value="intermediate" ${sType === 'intermediate' ? 'selected' : ''}>Intermediate</option>
+                        <option value="terminal" ${sType === 'terminal' ? 'selected' : ''}>Terminal (Final)</option>
+                    </select>
+                </div>
+                <div class="form-group" style="width: 90px;">
+                    <label>Order</label>
+                    <input type="number" class="form-control state-order" value="${data.order_index ?? idx}">
+                </div>
+                <div style="align-self: flex-end; padding-bottom: 2px;">
+                    <button type="button" class="btn-action btn-danger" onclick="this.closest('.state-editor-card').remove(); syncDropdownReferences();">Remove</button>
+                </div>
+            </div>
+            <div class="form-group" style="margin-top: 10px;">
+                <label>AI Persona Directive (Bounded to this State)</label>
+                <textarea rows="2" class="form-control state-prompt" placeholder="How the AI persona behaves and what constraints apply in this stage...">${escapeHtml(data.persona_prompt || '')}</textarea>
+            </div>
+        `;
+        container.appendChild(card);
+        syncDropdownReferences();
+    }
+
+    function addTransitionRow(data = {}) {
+        const tbody = document.getElementById('transitionsBody');
+        const stateNames = getCurrentStateNames();
+        const tr = document.createElement('tr');
+        const mutStr = typeof data.variable_mutations === 'string'
+            ? data.variable_mutations
+            : JSON.stringify(data.variable_mutations || {});
+
+        tr.innerHTML = `
+            <td><select class="form-control trans-from-select">${createOptionList(stateNames, data.from_state || stateNames[0] || '')}</select></td>
+            <td><input type="text" class="form-control trans-trigger" value="${escapeHtml(data.trigger_rule || '')}" placeholder="e.g. propose_compromise"></td>
+            <td><select class="form-control trans-to-select">${createOptionList(stateNames, data.to_state || stateNames[stateNames.length - 1] || '')}</select></td>
+            <td><input type="text" class="form-control trans-mutations" value="${escapeHtml(mutStr)}" placeholder='{"Trust": 10}'></td>
+            <td><button type="button" class="btn-action btn-danger" onclick="this.closest('tr').remove();">Remove</button></td>
+        `;
+        tbody.appendChild(tr);
+    }
+
+    function addCriterionRow(data = {}) {
+        const tbody = document.getElementById('rubricBody');
+        const varNames = getCurrentVariableNames();
+        const cType = data.criteria_type || 'benefit';
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td><input type="text" class="form-control crit-name" value="${escapeHtml(data.name || '')}" placeholder="e.g. Stakeholder Alignment"></td>
+            <td><input type="number" step="0.05" min="0" max="1" class="form-control crit-weight" value="${data.weight ?? 0.25}" oninput="recalcWeightSum()"></td>
+            <td><select class="form-control rubric-var-select">${createOptionList(varNames, data.var_name || varNames[0] || '')}</select></td>
+            <td>
+                <select class="form-control crit-type">
+                    <option value="benefit" ${cType === 'benefit' ? 'selected' : ''}>Benefit (Higher better)</option>
+                    <option value="cost" ${cType === 'cost' ? 'selected' : ''}>Cost (Lower better)</option>
+                </select>
+            </td>
+            <td><button type="button" class="btn-action btn-danger" onclick="this.closest('tr').remove(); recalcWeightSum();">Remove</button></td>
+        `;
+        tbody.appendChild(tr);
+        recalcWeightSum();
+    }
+
+    function recalcWeightSum() {
+        let sum = 0;
+        document.querySelectorAll('.crit-weight').forEach(inp => {
+            sum += parseFloat(inp.value) || 0;
+        });
+        const badge = document.getElementById('weightSumBadge');
+        badge.textContent = 'Total Weight: ' + sum.toFixed(2);
+        badge.className = 'weight-badge ' + (Math.abs(sum - 1.0) <= 0.02 ? 'weight-valid' : 'weight-invalid');
+    }
+
+    function populateWorkbench(draft) {
+        if (!draft) return;
+        document.getElementById('scenarioTitle').value = draft.title || '';
+        document.getElementById('scenarioDescription').value = draft.description || '';
+        if (draft.status) {
+            document.getElementById('scenarioStatusDisplay').textContent = draft.status.charAt(0).toUpperCase() + draft.status.slice(1);
+        }
+
+        document.getElementById('variablesBody').innerHTML = '';
+        (draft.variables || []).forEach(v => addVariableRow(v));
+
+        document.getElementById('statesContainer').innerHTML = '';
+        (draft.states || []).forEach(s => addStateRow(s));
+
+        document.getElementById('transitionsBody').innerHTML = '';
+        (draft.transitions || []).forEach(t => addTransitionRow(t));
+
+        document.getElementById('rubricBody').innerHTML = '';
+        (draft.rubric_criteria || []).forEach(c => addCriterionRow(c));
+
+        recalcWeightSum();
+    }
+
+    function collectWorkbenchDraft() {
+        const variables = Array.from(document.querySelectorAll('#variablesBody tr')).map(tr => ({
+            var_name: tr.querySelector('.var-name').value.trim(),
+            default_value: parseFloat(tr.querySelector('.var-default').value) || 0,
+            min_value: parseFloat(tr.querySelector('.var-min').value) || 0,
+            max_value: parseFloat(tr.querySelector('.var-max').value) || 100
+        })).filter(v => v.var_name);
+
+        const states = Array.from(document.querySelectorAll('#statesContainer .state-editor-card')).map((card, i) => ({
+            name: card.querySelector('.state-name').value.trim(),
+            state_type: card.querySelector('.state-type').value,
+            order_index: parseInt(card.querySelector('.state-order').value, 10) || i,
+            persona_prompt: card.querySelector('.state-prompt').value.trim()
+        })).filter(s => s.name);
+
+        const transitions = Array.from(document.querySelectorAll('#transitionsBody tr')).map(tr => {
+            let mutObj = {};
+            try {
+                mutObj = JSON.parse(tr.querySelector('.trans-mutations').value || '{}');
+            } catch (e) {
+                mutObj = {};
+            }
+            return {
+                from_state: tr.querySelector('.trans-from-select').value,
+                trigger_rule: tr.querySelector('.trans-trigger').value.trim(),
+                to_state: tr.querySelector('.trans-to-select').value,
+                variable_mutations: mutObj
+            };
+        }).filter(t => t.from_state && t.to_state && t.trigger_rule);
+
+        const rubric_criteria = Array.from(document.querySelectorAll('#rubricBody tr')).map(tr => ({
+            name: tr.querySelector('.crit-name').value.trim(),
+            weight: parseFloat(tr.querySelector('.crit-weight').value) || 0,
+            var_name: tr.querySelector('.rubric-var-select').value,
+            criteria_type: tr.querySelector('.crit-type').value
+        })).filter(c => c.name);
+
+        return {
+            scenario_id: currentScenarioId,
+            title: document.getElementById('scenarioTitle').value.trim(),
+            description: document.getElementById('scenarioDescription').value.trim(),
+            variables,
+            states,
+            transitions,
+            rubric_criteria
+        };
+    }
+
+    async function submitDraftChat(promptOverride = null) {
+        const promptInput = document.getElementById('chatPromptInput');
+        const fileInput = document.getElementById('materialFileInput');
+        const sendBtn = document.getElementById('chatSendBtn');
+        const promptText = promptOverride !== null ? promptOverride : promptInput.value.trim();
+        const hasFile = fileInput.files && fileInput.files.length > 0;
+
+        if (!promptText && !hasFile) {
+            showStudioAlert('Please type a scenario request or attach a case study document.', 'error');
+            return;
+        }
+
+        const userLabelText = promptText + (hasFile ? ` [Attached: ${fileInput.files[0].name}]` : '');
+        appendChatMessage('You', userLabelText, true);
+        promptInput.value = '';
+        sendBtn.disabled = true;
+        sendBtn.textContent = 'Drafting...';
+
+        const formData = new FormData();
+        formData.append('prompt', promptText);
+        if (hasFile) {
+            formData.append('material', fileInput.files[0]);
+        }
+        if (extractedMaterialText) {
+            formData.append('extracted_material_text', extractedMaterialText);
+        }
+        const currentDraft = collectWorkbenchDraft();
+        if (currentDraft.states.length > 0) {
+            formData.append('existing_draft', JSON.stringify(currentDraft));
+        }
+
+        try {
+            const resp = await fetch("{{ url_for('teacher.api_draft_chat') }}", {
+                method: 'POST',
+                body: formData
+            });
+            const data = await resp.json();
+            if (!resp.ok || data.error) {
+                showStudioAlert(data.error || 'Could not generate scenario draft.', 'error');
+                appendChatMessage('Drafting Assistant', data.error || 'An error occurred while drafting.', false);
+            } else {
+                appendChatMessage('Drafting Assistant', data.assistant_message, false);
+                if (data.material_info) {
+                    extractedMaterialText = data.material_info.extracted_text || '';
+                    pendingMaterialInfo = data.material_info;
+                    const tag = document.getElementById('materialTag');
+                    tag.textContent = 'Attached: ' + data.material_info.file_name;
+                    tag.style.display = 'inline-block';
+                }
+                if (data.draft) {
+                    populateWorkbench(data.draft);
+                }
+                fileInput.value = '';
+                document.getElementById('selectedFileName').textContent = 'No file selected';
+            }
+        } catch (err) {
+            showStudioAlert('Network error communicating with drafting assistant.', 'error');
+        } finally {
+            sendBtn.disabled = false;
+            sendBtn.textContent = 'Send & Draft';
+        }
+    }
+
+    async function saveScenario(status) {
+        const draft = collectWorkbenchDraft();
+        draft.status = status;
+        if (pendingMaterialInfo) {
+            draft.material_info = pendingMaterialInfo;
+        }
+
+        try {
+            const resp = await fetch("{{ url_for('teacher.save_scenario') }}", {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(draft)
+            });
+            const data = await resp.json();
+            if (!resp.ok || data.error) {
+                showStudioAlert(data.error || 'Could not save scenario.', 'error');
+            } else if (data.redirect_url) {
+                window.location.href = data.redirect_url;
+            }
+        } catch (err) {
+            showStudioAlert('Network error while saving scenario.', 'error');
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        if (INITIAL_DRAFT) {
+            populateWorkbench(INITIAL_DRAFT);
+        } else {
+            // Seed empty starter rows so manual editing works immediately too
+            addVariableRow({ var_name: 'Decision_Quality', default_value: 50, min_value: 0, max_value: 100 });
+            addStateRow({ name: 'Opening Situation', state_type: 'initial', order_index: 0 });
+            addStateRow({ name: 'Resolution', state_type: 'terminal', order_index: 1 });
+            addTransitionRow({ from_state: 'Opening Situation', to_state: 'Resolution', trigger_rule: 'propose_solution', variable_mutations: { Decision_Quality: 25 } });
+            addCriterionRow({ name: 'Decision Effectiveness', weight: 1.0, var_name: 'Decision_Quality', criteria_type: 'benefit' });
+        }
+
+        document.getElementById('authorChatForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            submitDraftChat();
+        });
+
+        if (AUTO_PROMPT && !INITIAL_DRAFT) {
+            submitDraftChat(AUTO_PROMPT);
+        }
+    });
+</script>
+{% endblock %}

@@ -1,0 +1,132 @@
+{% extends 'base.html' %}
+
+{% block head %}
+<title>Manage Case Scenarios</title>
+{% endblock %}
+
+{% block body %}
+<div class="dashboard-body">
+    <header class="navbar">
+        <div class="nav-content">
+            <div class="brand">
+                <a href="{{ url_for('auth.dashboard') }}">Case Simulation Platform</a>
+                <span class="brand-divider">/</span>
+                <span class="brand-context">Case Scenarios</span>
+            </div>
+            <div class="user-menu">
+                <span class="user-name">{{ user.full_name or user.email }}</span>
+                <span class="user-role-label">(Teacher)</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="layout-with-sidebar">
+        {% include 'components/nav_bar.html' %}
+        <main class="main-content-flow">
+            <div class="page-title-row" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+                <div>
+                    <h1>Case Scenarios</h1>
+                    <p class="text-muted">Manage authored roleplay scenarios, publish drafts to students, or adjust FSM configurations.</p>
+                </div>
+                <a href="{{ url_for('teacher.create_simulation') }}" class="btn btn-primary" style="width: auto; margin-top: 0;">+ Create Simulation</a>
+            </div>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+            <div class="alerts">
+                {% for category, message in messages %}
+                <div class="alert alert-{{ category }}">{{ message }}</div>
+                {% endfor %}
+            </div>
+            {% endif %}
+            {% endwith %}
+
+            <section class="panel">
+                <div class="panel-body" style="overflow-x: auto;">
+                    {% if scenarios %}
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Title</th>
+                                <th>Status</th>
+                                <th>FSM States</th>
+                                <th>Rubric Criteria</th>
+                                <th>Created</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for sc in scenarios %}
+                            <tr>
+                                <td>
+                                    <strong>{{ sc.title }}</strong>
+                                    <div class="text-muted" style="font-size: 12.5px; margin-top: 2px;">{{ sc.description[:95] }}{% if sc.description|length > 95 %}...{% endif %}</div>
+                                </td>
+                                <td>
+                                    <span class="status-badge badge-{{ sc.status }}">{{ sc.status|capitalize }}</span>
+                                </td>
+                                <td>{{ sc.states|length }} states</td>
+                                <td>{{ sc.rubric_criteria|length }} criteria</td>
+                                <td>{{ sc.created_at.strftime('%Y-%m-%d') if sc.created_at else '-' }}</td>
+                                <td>
+                                    <div class="actions-cell">
+                                        <a href="{{ url_for('teacher.create_simulation', scenario_id=sc.scenario_id) }}" class="btn-action">Edit</a>
+                                        <form action="{{ url_for('teacher.toggle_scenario_status', scenario_id=sc.scenario_id) }}" method="POST" style="display: inline;">
+                                            {% if sc.status == 'published' %}
+                                            <input type="hidden" name="status" value="archived">
+                                            <button type="submit" class="btn-action btn-warn">Archive</button>
+                                            {% else %}
+                                            <input type="hidden" name="status" value="published">
+                                            <button type="submit" class="btn-action btn-activate">Publish</button>
+                                            {% endif %}
+                                        </form>
+                                        <button type="button" class="btn-action btn-danger" onclick="openScenarioDeleteModal('{{ sc.scenario_id }}', '{{ sc.title|escape }}')">Delete</button>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% else %}
+                    <div class="empty-state">
+                        <p>No case scenarios created yet.</p>
+                        <a href="{{ url_for('teacher.create_simulation') }}" class="btn btn-primary" style="width: auto; margin-top: 12px;">Create Your First Simulation</a>
+                    </div>
+                    {% endif %}
+                </div>
+            </section>
+        </main>
+    </div>
+</div>
+
+<!-- Custom Scenario Delete Modal -->
+<div id="deleteScenarioModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3 class="modal-title">Delete Case Scenario</h3>
+            <button type="button" class="modal-close-btn" onclick="closeScenarioDeleteModal()">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p>Are you sure you want to delete <strong id="delScenarioTitle"></strong>?</p>
+            <p class="modal-warning-text">If students have existing sessions, the scenario will be archived automatically to protect grading records.</p>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" onclick="closeScenarioDeleteModal()">Cancel</button>
+            <form id="deleteScenarioForm" method="POST" action="" style="display: inline;">
+                <button type="submit" class="btn btn-danger">Confirm</button>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+    function openScenarioDeleteModal(id, title) {
+        document.getElementById('delScenarioTitle').textContent = title;
+        document.getElementById('deleteScenarioForm').action = '/teacher/scenarios/' + id + '/delete';
+        document.getElementById('deleteScenarioModal').style.display = 'flex';
+    }
+    function closeScenarioDeleteModal() {
+        document.getElementById('deleteScenarioModal').style.display = 'none';
+    }
+</script>
+{% endblock %}
