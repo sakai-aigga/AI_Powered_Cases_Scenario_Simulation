@@ -1,0 +1,201 @@
+{% extends 'base.html' %}
+
+{% block head %}
+<title>{{ sim_session.scenario.title }}</title>
+{% endblock %}
+
+{% block body %}
+<div class="dashboard-body">
+    <header class="navbar">
+        <div class="nav-content">
+            <div class="brand">
+                <a href="{{ url_for('auth.dashboard') }}">Case Simulation Platform</a>
+                <span class="brand-divider">/</span>
+                <span class="brand-context">Simulation</span>
+            </div>
+            <div class="user-menu">
+                <span class="user-name">{{ user.full_name or user.email }}</span>
+                <span class="user-role-label">({{ user.role|capitalize }})</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="layout-with-sidebar">
+        {% include 'components/nav_bar.html' %}
+
+        <main class="main-content-flow">
+            <section class="panel sim-chat-header" style="margin-bottom: 14px; padding: 16px 20px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                    <div>
+                        <h1 style="font-size: 18px; font-weight: 600; color: #0f172a;">{{ sim_session.scenario.title }}</h1>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <span class="milestone-tag" id="currentMilestoneName">{{ sim_session.current_state.name }}</span>
+                        <button type="button" class="btn-action btn-danger" onclick="openEndSessionModal()">End</button>
+                    </div>
+                </div>
+            </section>
+
+            <div id="chatErrorBanner" class="alert alert-error" style="display: none;"></div>
+            <div id="clarifyBanner" class="alert alert-info" style="display: none;">Please clarify your response.</div>
+
+            <div id="completionBanner" class="completion-banner" style="display: none;">
+                <div>
+                    <strong>Completed</strong> &mdash; Score: <strong id="finalScoreDisplay"></strong>
+                </div>
+                <a id="viewReportLink" href="#" class="btn btn-primary" style="width: auto; margin-top: 0;">View Report</a>
+            </div>
+
+            <section class="panel sim-chat-panel">
+                <div class="sim-chat-messages" id="simChatMessages">
+                    {% for msg in messages %}
+                    <div class="msg-row {{ 'msg-student' if msg.sender == 'student' else 'msg-persona' }}">
+                        <div class="msg-bubble">
+                            <div class="msg-meta">{{ 'You' if msg.sender == 'student' else 'Persona' }}</div>
+                            <div class="msg-text">{{ msg.content }}</div>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+
+                <form id="simChatForm" class="sim-chat-composer">
+                    <textarea id="studentInput" rows="2" class="form-control" placeholder="Type your message..." required></textarea>
+                    <button type="submit" id="sendMsgBtn" class="btn btn-primary" style="width: auto; margin-top: 0; padding: 10px 22px;">Send</button>
+                </form>
+            </section>
+        </main>
+    </div>
+</div>
+
+<div id="endSessionModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3 class="modal-title">End Simulation</h3>
+            <button type="button" class="modal-close-btn" onclick="closeEndSessionModal()">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p>End this session early?</p>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" onclick="closeEndSessionModal()">Cancel</button>
+            <form method="POST" action="{{ url_for('student.abandon_session', session_id=sim_session.session_id) }}" style="display: inline;">
+                <button type="submit" class="btn btn-danger">End</button>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+    const SEND_URL = "{{ url_for('student.send_message', session_id=sim_session.session_id) }}";
+
+    function scrollChatToBottom() {
+        const container = document.getElementById('simChatMessages');
+        container.scrollTop = container.scrollHeight;
+    }
+
+    function appendMessageBubble(senderLabel, text, isStudent) {
+        const container = document.getElementById('simChatMessages');
+        const row = document.createElement('div');
+        row.className = 'msg-row ' + (isStudent ? 'msg-student' : 'msg-persona');
+
+        const bubble = document.createElement('div');
+        bubble.className = 'msg-bubble';
+
+        const meta = document.createElement('div');
+        meta.className = 'msg-meta';
+        meta.textContent = senderLabel;
+
+        const body = document.createElement('div');
+        body.className = 'msg-text';
+        body.textContent = text;
+
+        bubble.appendChild(meta);
+        bubble.appendChild(body);
+        row.appendChild(bubble);
+        container.appendChild(row);
+        scrollChatToBottom();
+    }
+
+    function openEndSessionModal() {
+        document.getElementById('endSessionModal').style.display = 'flex';
+    }
+    function closeEndSessionModal() {
+        document.getElementById('endSessionModal').style.display = 'none';
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        scrollChatToBottom();
+
+        const form = document.getElementById('simChatForm');
+        const input = document.getElementById('studentInput');
+        const sendBtn = document.getElementById('sendMsgBtn');
+        const errBanner = document.getElementById('chatErrorBanner');
+        const clarifyBanner = document.getElementById('clarifyBanner');
+
+        input.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                form.dispatchEvent(new Event('submit'));
+            }
+        });
+
+        form.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            const msgText = input.value.trim();
+            if (!msgText) return;
+
+            errBanner.style.display = 'none';
+            clarifyBanner.style.display = 'none';
+
+            appendMessageBubble('You', msgText, true);
+            input.value = '';
+            input.disabled = true;
+            sendBtn.disabled = true;
+            sendBtn.textContent = '...';
+
+            try {
+                const resp = await fetch(SEND_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: msgText })
+                });
+                const data = await resp.json();
+
+                if (!resp.ok || data.error) {
+                    errBanner.textContent = data.error || 'Error sending message.';
+                    errBanner.style.display = 'block';
+                } else {
+                    if (data.state_name) {
+                        document.getElementById('currentMilestoneName').textContent = data.state_name;
+                    }
+                    appendMessageBubble('Persona', data.persona_reply, false);
+
+                    if (data.needs_clarification) {
+                        clarifyBanner.style.display = 'block';
+                    }
+
+                    if (data.completed) {
+                        const compBanner = document.getElementById('completionBanner');
+                        document.getElementById('finalScoreDisplay').textContent =
+                            (data.saw_final_score !== null && data.saw_final_score !== undefined)
+                            ? Number(data.saw_final_score).toFixed(2) + '%'
+                            : '-';
+                        if (data.report_url) document.getElementById('viewReportLink').href = data.report_url;
+                        compBanner.style.display = 'flex';
+                        form.style.display = 'none';
+                        return;
+                    }
+                }
+            } catch (err) {
+                errBanner.textContent = 'Connection error.';
+                errBanner.style.display = 'block';
+            } finally {
+                input.disabled = false;
+                sendBtn.disabled = false;
+                sendBtn.textContent = 'Send';
+                input.focus();
+            }
+        });
+    });
+</script>
+{% endblock %}

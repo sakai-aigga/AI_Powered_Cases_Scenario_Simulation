@@ -1,0 +1,107 @@
+{% extends 'base.html' %}
+
+{% block head %}
+<title>Report - {{ sim_session.scenario.title }}</title>
+{% endblock %}
+
+{% block body %}
+<div class="dashboard-body">
+    <header class="navbar">
+        <div class="nav-content">
+            <div class="brand">
+                <a href="{{ url_for('auth.dashboard') }}">Case Simulation Platform</a>
+                <span class="brand-divider">/</span>
+                <span class="brand-context">Report</span>
+            </div>
+            <div class="user-menu">
+                <span class="user-name">{{ user.full_name or user.email }}</span>
+                <span class="user-role-label">({{ user.role|capitalize }})</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="layout-with-sidebar">
+        {% include 'components/nav_bar.html' %}
+        <main class="main-content-flow">
+            <div class="page-title-row" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                <div>
+                    <h1>{{ sim_session.scenario.title }}</h1>
+                    <p class="text-muted">{{ sim_session.current_state.name if sim_session.current_state else '-' }}</p>
+                </div>
+                <a href="{{ url_for('student.performance_history') }}" class="btn btn-secondary">Back</a>
+            </div>
+
+            <div class="dashboard-grid">
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Score Breakdown</h2>
+                        <p class="text-muted">Final: <strong>{{ "%.2f"|format(sim_session.saw_final_score) ~ '%' if sim_session.saw_final_score is not none else '-' }}</strong></p>
+                    </div>
+                    <div class="panel-body" style="overflow-x: auto;">
+                        {% if criterion_scores %}
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Criterion</th>
+                                    <th>Weight</th>
+                                    <th>Raw</th>
+                                    <th>Weighted</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for cs in criterion_scores %}
+                                <tr>
+                                    <td>{{ cs.criterion.name }}</td>
+                                    <td>{{ "%.2f"|format(cs.criterion.weight) }}</td>
+                                    <td>{{ "%.2f"|format(cs.raw_value) }}</td>
+                                    <td><strong>{{ "%.3f"|format(cs.weighted_score) }}</strong></td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        {% else %}
+                        <p class="text-muted">No breakdown available.</p>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Instructor Feedback</h2>
+                    </div>
+                    <div class="panel-body">
+                        {% if reviews %}
+                        {% set rev = reviews[0] %}
+                        {% if rev.adjusted_score is not none %}
+                        <p style="margin-bottom: 8px;"><strong>Score:</strong> {{ "%.2f"|format(rev.adjusted_score) }}%</p>
+                        {% endif %}
+                        <p>{{ rev.feedback or '-' }}</p>
+                        {% else %}
+                        <p class="text-muted">Pending review.</p>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <section class="panel" style="margin-top: 20px;">
+                <div class="panel-header">
+                    <h2>Transcript</h2>
+                </div>
+                <div class="panel-body">
+                    <div class="transcript-log">
+                        {% for msg in messages %}
+                        <div class="transcript-item transcript-{{ msg.sender }}">
+                            <div class="transcript-meta">
+                                <strong>{{ 'You' if msg.sender == 'student' else 'Persona' }}</strong>
+                                <span>&bull; {{ msg.state.name if msg.state else '-' }}</span>
+                            </div>
+                            <div class="transcript-content">{{ msg.content }}</div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+</div>
+{% endblock %}
