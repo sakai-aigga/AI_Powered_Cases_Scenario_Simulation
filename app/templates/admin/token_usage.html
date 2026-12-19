@@ -1,0 +1,265 @@
+{% extends 'base.html' %}
+
+{% block head %}
+<title>External LLM Token Usage - Admin Console</title>
+{% endblock %}
+
+{% block body %}
+<div class="dashboard-body">
+    <header class="navbar">
+        <div class="nav-content">
+            <div class="brand">
+                <a href="{{ url_for('admin.dashboard') }}">Case Simulation Platform</a>
+                <span class="brand-divider">/</span>
+                <span class="brand-context">Token Usage</span>
+            </div>
+            <div class="user-menu">
+                <span class="user-name">{{ user.full_name or user.email }}</span>
+                <span class="user-role-label">(Admin)</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="layout-with-sidebar">
+        {% include 'components/nav_bar.html' %}
+        <main class="main-content-flow">
+            <div class="page-title-row" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 12px;">
+                <div>
+                    <h1>External LLM Token Usage</h1>
+                    <p class="text-muted">Monitor token consumption, request volume, and latency on free-tier external APIs (Gemini &amp; Groq) and local models.</p>
+                </div>
+                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                    <a href="{{ url_for('admin.export_token_usage', provider=provider_filter, range=range_key) }}"
+                       class="btn btn-secondary" style="width: auto; margin-top: 0; text-decoration: none; padding: 8px 14px; font-size: 13px;">Export CSV</a>
+                    <a href="{{ url_for('admin.llm_config') }}"
+                       class="btn btn-primary" style="width: auto; margin-top: 0; text-decoration: none; padding: 8px 14px; font-size: 13px;">LLM Settings</a>
+                </div>
+            </div>
+
+            <!-- External APIs Highlight -->
+            <section class="admin-metrics-grid" style="margin-bottom: 18px;">
+                <div class="admin-metric-card">
+                    <span class="metric-num">{{ "{:,}".format(external_summary.gemini_today_tokens) }}</span>
+                    <span class="metric-lbl">Gemini Today ({{ external_summary.gemini_today_requests }} reqs)</span>
+                </div>
+                <div class="admin-metric-card">
+                    <span class="metric-num">{{ "{:,}".format(external_summary.groq_today_tokens) }}</span>
+                    <span class="metric-lbl">Groq Today ({{ external_summary.groq_today_requests }} reqs)</span>
+                </div>
+                <div class="admin-metric-card">
+                    <span class="metric-num">{{ "{:,}".format(external_summary.gemini_tokens) }}</span>
+                    <span class="metric-lbl">Gemini All-Time ({{ external_summary.gemini_requests }} reqs)</span>
+                </div>
+                <div class="admin-metric-card">
+                    <span class="metric-num">{{ "{:,}".format(external_summary.groq_tokens) }}</span>
+                    <span class="metric-lbl">Groq All-Time ({{ external_summary.groq_requests }} reqs)</span>
+                </div>
+            </section>
+
+            <!-- Filters -->
+            <section class="panel" style="margin-bottom: 20px;">
+                <div class="panel-body" style="padding: 14px 20px;">
+                    <form method="GET" action="{{ url_for('admin.token_usage') }}" style="display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap;">
+                        <div class="form-group" style="margin-bottom: 0; min-width: 190px;">
+                            <label for="provider" style="font-size: 12px;">Provider Scope</label>
+                            <select id="provider" name="provider" class="form-control" onchange="this.form.submit()">
+                                <option value="external" {% if provider_filter == 'external' %}selected{% endif %}>External Free APIs (Gemini &amp; Groq)</option>
+                                <option value="gemini" {% if provider_filter == 'gemini' %}selected{% endif %}>Gemini API Only</option>
+                                <option value="groq" {% if provider_filter == 'groq' %}selected{% endif %}>Groq API Only</option>
+                                <option value="llamacpp" {% if provider_filter == 'llamacpp' %}selected{% endif %}>Local llama.cpp Only</option>
+                                <option value="all" {% if provider_filter == 'all' %}selected{% endif %}>All Providers</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin-bottom: 0; min-width: 160px;">
+                            <label for="range" style="font-size: 12px;">Timeframe</label>
+                            <select id="range" name="range" class="form-control" onchange="this.form.submit()">
+                                <option value="today" {% if range_key == 'today' %}selected{% endif %}>Today (UTC)</option>
+                                <option value="7d" {% if range_key == '7d' %}selected{% endif %}>Last 7 Days</option>
+                                <option value="30d" {% if range_key == '30d' %}selected{% endif %}>Last 30 Days</option>
+                                <option value="all" {% if range_key == 'all' %}selected{% endif %}>All Time</option>
+                            </select>
+                        </div>
+                        <div style="margin-left: auto; display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: #334155;">
+                            <span><strong>Filtered Total:</strong> {{ "{:,}".format(stats.total_tokens) }} tokens</span>
+                            <span><strong>Prompt:</strong> {{ "{:,}".format(stats.prompt_tokens) }}</span>
+                            <span><strong>Completion:</strong> {{ "{:,}".format(stats.completion_tokens) }}</span>
+                            <span><strong>Requests:</strong> {{ stats.total_requests }} ({{ stats.error_requests }} errors)</span>
+                            <span><strong>Avg Latency:</strong> {{ stats.avg_latency_ms }} ms</span>
+                        </div>
+                    </form>
+                </div>
+            </section>
+
+            <!-- Provider & Model Breakdown -->
+            <section class="panel" style="margin-bottom: 20px;">
+                <div class="panel-header">
+                    <h2>Usage by Provider &amp; Model</h2>
+                </div>
+                <div class="panel-body" style="overflow-x: auto;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Provider</th>
+                                <th>Model</th>
+                                <th>Type</th>
+                                <th>Requests</th>
+                                <th>Errors</th>
+                                <th>Prompt Tokens</th>
+                                <th>Completion Tokens</th>
+                                <th>Total Tokens</th>
+                                <th>Avg Latency</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in by_provider_model %}
+                            <tr>
+                                <td><strong>{{ row.provider|upper }}</strong></td>
+                                <td><code>{{ row.model }}</code></td>
+                                <td>
+                                    {% if row.is_external %}
+                                    <span class="status-indicator status-active">External Free API</span>
+                                    {% else %}
+                                    <span class="status-indicator status-muted">Local</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ row.requests }}</td>
+                                <td>{{ row.errors }}</td>
+                                <td>{{ "{:,}".format(row.prompt_tokens) }}</td>
+                                <td>{{ "{:,}".format(row.completion_tokens) }}</td>
+                                <td><strong>{{ "{:,}".format(row.total_tokens) }}</strong></td>
+                                <td>{{ row.avg_latency_ms }} ms</td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="9" class="text-muted">No LLM API usage recorded for this filter.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <div class="form-row-2" style="margin-bottom: 20px; align-items: start;">
+                <!-- Breakdown by Operation -->
+                <section class="panel">
+                    <div class="panel-header">
+                        <h2>Usage by Feature / Operation</h2>
+                    </div>
+                    <div class="panel-body" style="overflow-x: auto;">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Operation</th>
+                                    <th>Requests</th>
+                                    <th>Prompt</th>
+                                    <th>Completion</th>
+                                    <th>Total</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for op in by_operation %}
+                                <tr>
+                                    <td><code>{{ op.operation }}</code></td>
+                                    <td>{{ op.requests }}</td>
+                                    <td>{{ "{:,}".format(op.prompt_tokens) }}</td>
+                                    <td>{{ "{:,}".format(op.completion_tokens) }}</td>
+                                    <td><strong>{{ "{:,}".format(op.total_tokens) }}</strong></td>
+                                </tr>
+                                {% else %}
+                                <tr>
+                                    <td colspan="5" class="text-muted">No operations recorded yet.</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <!-- Daily Usage -->
+                <section class="panel">
+                    <div class="panel-header">
+                        <h2>Daily Usage (Last 14 Days)</h2>
+                    </div>
+                    <div class="panel-body" style="overflow-x: auto;">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Date (UTC)</th>
+                                    <th>Requests</th>
+                                    <th>Gemini</th>
+                                    <th>Groq</th>
+                                    <th>Total Tokens</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for d in daily_usage %}
+                                <tr>
+                                    <td>{{ d.date }}</td>
+                                    <td>{{ d.requests }}</td>
+                                    <td>{{ "{:,}".format(d.gemini_tokens) }}</td>
+                                    <td>{{ "{:,}".format(d.groq_tokens) }}</td>
+                                    <td><strong>{{ "{:,}".format(d.total_tokens) }}</strong></td>
+                                </tr>
+                                {% else %}
+                                <tr>
+                                    <td colspan="5" class="text-muted">No daily usage recorded yet.</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            </div>
+
+            <!-- Recent API Calls -->
+            <section class="panel">
+                <div class="panel-header">
+                    <h2>Recent API Calls (Latest 50)</h2>
+                </div>
+                <div class="panel-body" style="overflow-x: auto;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Timestamp (UTC)</th>
+                                <th>Provider</th>
+                                <th>Model</th>
+                                <th>Operation</th>
+                                <th>Prompt</th>
+                                <th>Completion</th>
+                                <th>Total</th>
+                                <th>Latency</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for log in recent_logs %}
+                            <tr>
+                                <td style="white-space: nowrap;">{{ log.created_at.strftime('%Y-%m-%d %H:%M:%S') if log.created_at else '-' }}</td>
+                                <td><strong>{{ log.provider|upper }}</strong></td>
+                                <td><code>{{ log.model }}</code></td>
+                                <td><code>{{ log.operation }}</code></td>
+                                <td>{{ "{:,}".format(log.prompt_tokens) }}</td>
+                                <td>{{ "{:,}".format(log.completion_tokens) }}</td>
+                                <td><strong>{{ "{:,}".format(log.total_tokens) }}</strong></td>
+                                <td>{{ log.latency_ms }} ms</td>
+                                <td>
+                                    {% if log.status == 'success' %}
+                                    <span class="status-indicator status-active">success</span>
+                                    {% else %}
+                                    <span class="status-indicator status-busy" title="{{ log.error_message or '' }}">error</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="9" class="text-muted">No API call logs found for this filter.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </main>
+    </div>
+</div>
+{% endblock %}
