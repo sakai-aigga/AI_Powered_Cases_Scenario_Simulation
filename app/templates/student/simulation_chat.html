@@ -37,11 +37,11 @@
             </section>
 
             <div id="chatErrorBanner" class="alert alert-error" style="display: none;"></div>
-            <div id="clarifyBanner" class="alert alert-info" style="display: none;">Please clarify your response.</div>
+            <div id="clarifyBanner" class="alert alert-info" style="display: none;"></div>
 
             <div id="completionBanner" class="completion-banner" style="display: none;">
                 <div>
-                    <strong>Completed</strong> &mdash; Score: <strong id="finalScoreDisplay"></strong>
+                    <strong>Completed</strong> &mdash; Pending Review
                 </div>
                 <a id="viewReportLink" href="#" class="btn btn-primary" style="width: auto; margin-top: 0;">View Report</a>
             </div>
@@ -93,7 +93,7 @@
         container.scrollTop = container.scrollHeight;
     }
 
-    function appendMessageBubble(senderLabel, text, isStudent) {
+    function appendMessageBubble(senderLabel, text, isStudent, animate = false) {
         const container = document.getElementById('simChatMessages');
         const row = document.createElement('div');
         row.className = 'msg-row ' + (isStudent ? 'msg-student' : 'msg-persona');
@@ -107,13 +107,43 @@
 
         const body = document.createElement('div');
         body.className = 'msg-text';
-        body.textContent = text;
 
         bubble.appendChild(meta);
         bubble.appendChild(body);
         row.appendChild(bubble);
         container.appendChild(row);
+
+        if (!animate) {
+            body.textContent = text;
+            scrollChatToBottom();
+            return;
+        }
+
+        const full = text || '';
+        const stepSize = Math.max(1, Math.ceil(full.length / 45));
+        let idx = 0;
+        function tick() {
+            idx = Math.min(full.length, idx + stepSize);
+            body.textContent = full.slice(0, idx);
+            scrollChatToBottom();
+            if (idx < full.length) requestAnimationFrame(tick);
+        }
+        requestAnimationFrame(tick);
+    }
+
+    function showTypingIndicator() {
+        const container = document.getElementById('simChatMessages');
+        const row = document.createElement('div');
+        row.id = 'typingIndicatorRow';
+        row.className = 'msg-row msg-persona';
+        row.innerHTML = '<div class="msg-bubble typing-bubble"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></div>';
+        container.appendChild(row);
         scrollChatToBottom();
+    }
+
+    function hideTypingIndicator() {
+        const el = document.getElementById('typingIndicatorRow');
+        if (el) el.remove();
     }
 
     function openEndSessionModal() {
@@ -147,11 +177,12 @@
             errBanner.style.display = 'none';
             clarifyBanner.style.display = 'none';
 
-            appendMessageBubble('You', msgText, true);
+            appendMessageBubble('You', msgText, true, false);
             input.value = '';
             input.disabled = true;
             sendBtn.disabled = true;
             sendBtn.textContent = '...';
+            showTypingIndicator();
 
             try {
                 const resp = await fetch(SEND_URL, {
@@ -160,6 +191,7 @@
                     body: JSON.stringify({ message: msgText })
                 });
                 const data = await resp.json();
+                hideTypingIndicator();
 
                 if (!resp.ok || data.error) {
                     errBanner.textContent = data.error || 'Error sending message.';
@@ -168,18 +200,17 @@
                     if (data.state_name) {
                         document.getElementById('currentMilestoneName').textContent = data.state_name;
                     }
-                    appendMessageBubble('Persona', data.persona_reply, false);
+                    if (data.persona_reply) {
+                        appendMessageBubble('Persona', data.persona_reply, false, true);
+                    }
 
-                    if (data.needs_clarification) {
+                    if (data.needs_clarification && data.clarification_message) {
+                        clarifyBanner.textContent = data.clarification_message;
                         clarifyBanner.style.display = 'block';
                     }
 
                     if (data.completed) {
                         const compBanner = document.getElementById('completionBanner');
-                        document.getElementById('finalScoreDisplay').textContent =
-                            (data.saw_final_score !== null && data.saw_final_score !== undefined)
-                            ? Number(data.saw_final_score).toFixed(2) + '%'
-                            : '-';
                         if (data.report_url) document.getElementById('viewReportLink').href = data.report_url;
                         compBanner.style.display = 'flex';
                         form.style.display = 'none';
