@@ -99,10 +99,10 @@
                             <tr>
                                 <td><strong>{{ b.name }}</strong></td>
                                 <td>
-                                    <form action="{{ url_for('admin.delete_batch', batch_id=b.batch_id) }}"
-                                        method="POST" style="display: inline;">
-                                        <button type="submit" class="btn-action btn-danger">Remove</button>
-                                    </form>
+                                    <button type="button" class="btn-action btn-danger"
+                                        data-batch-id="{{ b.batch_id }}"
+                                        data-batch-name="{{ b.name|escape }}"
+                                        onclick="openDeleteBatchModal(this)">Remove</button>
                                 </td>
                             </tr>
                             {% endfor %}
@@ -126,7 +126,7 @@
                                 <th>Name</th>
                                 <th>Email</th>
                                 <th>Role</th>
-                                <th>Batch</th>
+                                <th>Batches</th>
                                 <th>Status</th>
                                 <th>Registered</th>
                                 <th>Actions</th>
@@ -147,16 +147,23 @@
                                     </form>
                                 </td>
                                 <td>
-                                    <form action="{{ url_for('admin.update_user_batch', user_id=u.user_id) }}"
-                                        method="POST" class="inline-form">
-                                        <select name="batch" class="form-select-sm" onchange="this.form.submit()">
-                                            <option value="">Unassigned</option>
-                                            {% for b in batches %}
-                                            <option value="{{ b.name }}" {% if u.batch==b.name %}selected{% endif %}>{{
-                                                b.name }}</option>
-                                            {% endfor %}
-                                        </select>
-                                    </form>
+                                    {% set t_batches = teacher_batches_map.get(u.user_id|string, []) %}
+                                    <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 6px;">
+                                        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                            {% if t_batches %}
+                                                {% for tb in t_batches %}
+                                                <span class="status-indicator status-active" style="font-size: 11px;">{{ tb }}</span>
+                                                {% endfor %}
+                                            {% else %}
+                                                <span class="text-muted" style="font-size: 12px;">Unassigned</span>
+                                            {% endif %}
+                                        </div>
+                                        <button type="button" class="btn-action"
+                                            data-teacher-id="{{ u.user_id }}"
+                                            data-teacher-name="{{ u.full_name|escape }}"
+                                            data-batches='{{ t_batches|tojson }}'
+                                            onclick="openTeacherBatchModal(this)">Add +</button>
+                                    </div>
                                 </td>
                                 <td>
                                     {% if u.is_active == 'Active' %}
@@ -235,8 +242,7 @@
                                         <select name="batch" class="form-select-sm" onchange="this.form.submit()">
                                             <option value="">Unassigned</option>
                                             {% for b in batches %}
-                                            <option value="{{ b.name }}" {% if u.batch==b.name %}selected{% endif %}>{{
-                                                b.name }}</option>
+                                            <option value="{{ b.name }}" {% if u.batch==b.name %}selected{% endif %}>{{ b.name }}</option>
                                             {% endfor %}
                                         </select>
                                     </form>
@@ -283,6 +289,27 @@
     </div>
 </div>
 
+<div id="deleteBatchModal" class="modal-backdrop" style="display: none;" role="dialog" aria-modal="true"
+    aria-labelledby="deleteBatchModalTitle">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3 id="deleteBatchModalTitle" class="modal-title">Confirm Batch Removal</h3>
+            <button type="button" class="modal-close-btn" onclick="closeDeleteBatchModal()"
+                aria-label="Close dialog">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p>Remove batch <strong id="deleteBatchTargetName"></strong>?</p>
+            <p class="modal-warning-text">Students and teachers currently assigned to this batch will be unassigned.</p>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" onclick="closeDeleteBatchModal()">Cancel</button>
+            <form id="deleteBatchForm" method="POST" action="" style="display: inline;">
+                <button type="submit" class="btn btn-danger">Confirm Removal</button>
+            </form>
+        </div>
+    </div>
+</div>
+
 <div id="deleteUserModal" class="modal-backdrop" style="display: none;" role="dialog" aria-modal="true"
     aria-labelledby="modalTitle">
     <div class="modal-card">
@@ -305,7 +332,68 @@
     </div>
 </div>
 
+<div id="teacherBatchModal" class="modal-backdrop" style="display: none;" role="dialog" aria-modal="true"
+    aria-labelledby="teacherBatchModalTitle">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3 id="teacherBatchModalTitle" class="modal-title">Assign Batches</h3>
+            <button type="button" class="modal-close-btn" onclick="closeTeacherBatchModal()"
+                aria-label="Close dialog">&times;</button>
+        </div>
+        <form id="teacherBatchForm" method="POST" action="">
+            <div class="modal-body">
+                <p style="margin-bottom: 12px;">Select all batches taught by <strong id="teacherBatchTargetName"></strong>:</p>
+                {% if batches %}
+                <div style="display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto;">
+                    {% for b in batches %}
+                    <label style="display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer;">
+                        <input type="checkbox" name="batches" value="{{ b.name }}" class="teacher-batch-checkbox">
+                        <span>{{ b.name }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <p class="text-muted">No batches exist yet. Add a batch first.</p>
+                {% endif %}
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" onclick="closeTeacherBatchModal()">Cancel</button>
+                <button type="submit" class="btn btn-primary" style="width: auto; margin-top: 0;">Save Batches</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script>
+    function openTeacherBatchModal(btn) {
+        const userId = btn.dataset.teacherId;
+        const name = btn.dataset.teacherName;
+        let assigned = [];
+        try {
+            assigned = JSON.parse(btn.dataset.batches || '[]');
+        } catch (e) {
+            assigned = [];
+        }
+        document.getElementById('teacherBatchTargetName').textContent = name;
+        document.getElementById('teacherBatchForm').action = "/admin/user/" + userId + "/update-batch";
+        document.querySelectorAll('.teacher-batch-checkbox').forEach(cb => {
+            cb.checked = assigned.includes(cb.value);
+        });
+        document.getElementById('teacherBatchModal').style.display = 'flex';
+    }
+    function closeTeacherBatchModal() {
+        document.getElementById('teacherBatchModal').style.display = 'none';
+    }
+    function openDeleteBatchModal(btn) {
+        const batchId = btn.dataset.batchId;
+        const batchName = btn.dataset.batchName;
+        document.getElementById('deleteBatchTargetName').textContent = batchName;
+        document.getElementById('deleteBatchForm').action = "/admin/batches/" + batchId + "/delete";
+        document.getElementById('deleteBatchModal').style.display = 'flex';
+    }
+    function closeDeleteBatchModal() {
+        document.getElementById('deleteBatchModal').style.display = 'none';
+    }
     function openDeleteModal(userId, fullName, email) {
         document.getElementById('deleteTargetName').textContent = fullName;
         document.getElementById('deleteTargetEmail').textContent = email;
@@ -316,11 +404,19 @@
         document.getElementById('deleteUserModal').style.display = 'none';
     }
     window.addEventListener('click', function (event) {
-        const modal = document.getElementById('deleteUserModal');
-        if (event.target === modal) closeDeleteModal();
+        const delModal = document.getElementById('deleteUserModal');
+        const batchModal = document.getElementById('teacherBatchModal');
+        const delBatchModal = document.getElementById('deleteBatchModal');
+        if (event.target === delModal) closeDeleteModal();
+        if (event.target === batchModal) closeTeacherBatchModal();
+        if (event.target === delBatchModal) closeDeleteBatchModal();
     });
     window.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape') closeDeleteModal();
+        if (event.key === 'Escape') {
+            closeDeleteModal();
+            closeTeacherBatchModal();
+            closeDeleteBatchModal();
+        }
     });
 </script>
 {% endblock %}
