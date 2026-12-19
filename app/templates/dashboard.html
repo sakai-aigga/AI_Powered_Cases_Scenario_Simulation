@@ -7,7 +7,6 @@
 {% block body %}
 
 <div class="dashboard-body">
-    <!-- Main Top Navigation -->
     <header class="navbar">
         <div class="nav-content">
             <div class="brand">
@@ -20,19 +19,12 @@
         </div>
     </header>
 
-    <!-- Main Container Layout with Left-Side Nav Bar -->
     <div class="layout-with-sidebar">
-        <!-- Reusable Left-Side Navigation Bar Component -->
         {% include 'components/nav_bar.html' %}
 
-        <!-- Main Content Area -->
         <main class="main-content-flow">
             <div class="page-title-row">
-                <div>
-                    <h1>Dashboard</h1>
-                    <p class="text-muted">Welcome back, {{ user.full_name or user.email }}. Here is an overview of your
-                        activity.</p>
-                </div>
+                <h1>Dashboard</h1>
             </div>
 
             {% with messages = get_flashed_messages(with_categories=true) %}
@@ -46,18 +38,49 @@
             {% endwith %}
 
             {% if user.role == 'teacher' %}
-            <!-- Teacher View -->
+            <section class="admin-metrics-grid">
+                <div class="admin-metric-card">
+                    <span class="metric-num">{{ stats.total_scenarios if stats else 0 }}</span>
+                    <span class="metric-lbl">Scenarios</span>
+                </div>
+                <div class="admin-metric-card">
+                    <span class="metric-num">{{ stats.published_scenarios if stats else 0 }}</span>
+                    <span class="metric-lbl">Published</span>
+                </div>
+                <div class="admin-metric-card">
+                    <span class="metric-num">{{ stats.total_submissions if stats else 0 }}</span>
+                    <span class="metric-lbl">Sessions</span>
+                </div>
+                <div class="admin-metric-card">
+                    <span class="metric-num">{{ stats.completed_submissions if stats else 0 }}</span>
+                    <span class="metric-lbl">Completed</span>
+                </div>
+            </section>
+
+            <!-- Create Simulation Chatbot Prompt -->
+            <section class="panel chatbot-panel" style="margin-bottom: 20px;">
+                <div class="panel-header">
+                    <h2>Create Simulation</h2>
+                </div>
+                <div class="panel-body">
+                    <form action="{{ url_for('teacher.create_simulation') }}" method="GET" class="chatbot-input-bar" style="border-top: none; padding: 0; background: transparent;">
+                        <div class="chatbot-prompt-row">
+                            <input type="text" name="prompt" class="form-control" placeholder="Describe a case scenario to draft..." required>
+                            <button type="submit" class="btn btn-primary" style="width: auto; margin-top: 0; white-space: nowrap;">Draft</button>
+                        </div>
+                    </form>
+                </div>
+            </section>
+
             <div class="dashboard-grid">
                 <div id="scenarios-section" class="panel">
                     <div class="panel-header">
                         <h2>Case Scenarios</h2>
                     </div>
                     <div class="panel-body">
-                        <p>Create and edit roleplay case scenarios, configure milestone states, and define evaluation
-                            rubrics.</p>
-                        <div class="button-group">
-                            <a href="{{ url_for('auth.dashboard') }}" class="btn btn-primary">New Scenario</a>
-                            <a href="{{ url_for('auth.dashboard') }}" class="btn btn-secondary">Manage Scenarios</a>
+                        <div class="button-group" style="margin-top: 4px;">
+                            <a href="{{ url_for('teacher.create_simulation') }}" class="btn btn-primary">New Scenario</a>
+                            <a href="{{ url_for('teacher.scenarios') }}" class="btn btn-secondary">Manage</a>
                         </div>
                     </div>
                 </div>
@@ -67,38 +90,52 @@
                         <h2>Student Submissions</h2>
                     </div>
                     <div class="panel-body">
-                        <p>Review completed student roleplay transcripts, decision paths, and evaluation scores.</p>
-                        <div class="button-group">
-                            <a href="{{ url_for('auth.dashboard') }}" class="btn btn-secondary">View Results</a>
+                        <div class="button-group" style="margin-top: 4px;">
+                            <a href="{{ url_for('teacher.submissions') }}" class="btn btn-secondary">View Submissions</a>
                         </div>
                     </div>
                 </div>
             </div>
 
             {% else %}
-            <!-- Student View -->
+            <section class="admin-metrics-grid">
+                <div class="admin-metric-card">
+                    <span class="metric-num">{{ stats.in_progress_count if stats else 0 }}</span>
+                    <span class="metric-lbl">In Progress</span>
+                </div>
+                <div class="admin-metric-card">
+                    <span class="metric-num">{{ stats.available_count if stats else 0 }}</span>
+                    <span class="metric-lbl">Available</span>
+                </div>
+                <div class="admin-metric-card">
+                    <span class="metric-num">{{ stats.completed_count if stats else 0 }}</span>
+                    <span class="metric-lbl">Completed</span>
+                </div>
+                <div class="admin-metric-card">
+                    <span class="metric-num">{{ (stats.avg_score ~ '%') if stats and stats.avg_score is not none else '-' }}</span>
+                    <span class="metric-lbl">Avg Score</span>
+                </div>
+            </section>
+
             <div class="dashboard-grid">
                 <div id="simulations-section" class="panel">
                     <div class="panel-header">
                         <h2>Active Simulations</h2>
                     </div>
                     <div class="panel-body">
-                        <p>Engage in realistic case studies, make strategic choices, and navigate challenging scenarios.
-                        </p>
-                        <div class="button-group">
-                            <a href="{{ url_for('auth.dashboard') }}" class="btn btn-primary">Start Simulation</a>
+                        <div class="button-group" style="margin-top: 4px;">
+                            <a href="{{ url_for('student.active_simulations') }}" class="btn btn-primary">Start Simulation</a>
                         </div>
                     </div>
                 </div>
 
                 <div id="history-section" class="panel">
                     <div class="panel-header">
-                        <h2>My Performance History</h2>
+                        <h2>Performance History</h2>
                     </div>
                     <div class="panel-body">
-                        <p>View your previous simulation transcripts, choices made, and rubric evaluations.</p>
-                        <div class="button-group">
-                            <a href="{{ url_for('auth.dashboard') }}" class="btn btn-secondary">Past Sessions</a>
+                        <div class="button-group" style="margin-top: 4px;">
+                            <a href="{{ url_for('student.performance_history') }}" class="btn btn-secondary">Past Sessions</a>
                         </div>
                     </div>
                 </div>

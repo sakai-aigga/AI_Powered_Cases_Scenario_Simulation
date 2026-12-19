@@ -41,11 +41,17 @@
             class="sidebar-link {% if request.endpoint == 'auth.dashboard' %}active{% endif %}">Dashboard Home</a>
 
         {% if user.role == 'teacher' %}
-        <a href="{{ url_for('auth.dashboard') }}#scenarios-section" class="sidebar-link">Case Scenarios</a>
-        <a href="{{ url_for('auth.dashboard') }}#submissions-section" class="sidebar-link">Student Submissions</a>
+        <a href="{{ url_for('teacher.create_simulation') }}"
+            class="sidebar-link {% if request.endpoint == 'teacher.create_simulation' %}active{% endif %}">Create Simulation</a>
+        <a href="{{ url_for('teacher.scenarios') }}"
+            class="sidebar-link {% if request.endpoint == 'teacher.scenarios' %}active{% endif %}">Case Scenarios</a>
+        <a href="{{ url_for('teacher.submissions') }}"
+            class="sidebar-link {% if request.endpoint in ('teacher.submissions', 'teacher.review_submission') %}active{% endif %}">Student Submissions</a>
         {% else %}
-        <a href="{{ url_for('auth.dashboard') }}#simulations-section" class="sidebar-link">Active Simulations</a>
-        <a href="{{ url_for('auth.dashboard') }}#history-section" class="sidebar-link">Performance History</a>
+        <a href="{{ url_for('student.active_simulations') }}"
+            class="sidebar-link {% if request.endpoint in ('student.active_simulations', 'student.simulation_chat') %}active{% endif %}">Active Simulations</a>
+        <a href="{{ url_for('student.performance_history') }}"
+            class="sidebar-link {% if request.endpoint in ('student.performance_history', 'student.session_report') %}active{% endif %}">Performance History</a>
         {% endif %}
         {% endif %}
 
