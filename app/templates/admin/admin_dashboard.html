@@ -11,7 +11,7 @@
             <div class="brand">
                 <a href="{{ url_for('admin.dashboard') }}">Case Simulation Platform</a>
                 <span class="brand-divider">/</span>
-                <span class="brand-context">Admin Console</span>
+                <span class="brand-context">User Management</span>
             </div>
             <div class="user-menu">
                 <span class="user-name">{{ user.full_name or user.email }}</span>
@@ -23,11 +23,9 @@
     <div class="layout-with-sidebar">
         {% include 'components/nav_bar.html' %}
         <main class="main-content-flow">
-            <div class="page-title-row">
-                <div>
-                    <h1>User Management</h1>
-                    <p class="text-muted">Manage User access and roles</p>
-                </div>
+            <div class="page-title-row"
+                style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 10px;">
+                <h1>User Management</h1>
             </div>
 
             {% with messages = get_flashed_messages(with_categories=true) %}
@@ -40,109 +38,245 @@
             {% endif %}
             {% endwith %}
 
-            <section id="stats-section" class="admin-metrics-grid">
-                <div class="admin-metric-card">
-                    <span class="metric-num">{{ stats.total_users }}</span>
-                    <span class="metric-lbl">Total Users</span>
+            <!-- Admin table -->
+            <section class="panel" style="margin-bottom: 20px;">
+                <div class="panel-header">
+                    <h2>Administrators</h2>
                 </div>
-                <div class="admin-metric-card">
-                    <span class="metric-num">{{ stats.students }}</span>
-                    <span class="metric-lbl">Students</span>
-                </div>
-                <div class="admin-metric-card">
-                    <span class="metric-num">{{ stats.teachers }}</span>
-                    <span class="metric-lbl">Instructors</span>
-                </div>
-                <div class="admin-metric-card">
-                    <span class="metric-num">{{ stats.admins }}</span>
-                    <span class="metric-lbl">Administrators</span>
-                </div>
-                <div class="admin-metric-card">
-                    <span class="metric-num">{{ stats.active_users }}</span>
-                    <span class="metric-lbl">Active Accounts</span>
+                <div class="panel-body" style="overflow-x: auto;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Email</th>
+                                <th>Role</th>
+                                <th>Registered</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for u in admins %}
+                            <tr>
+                                <td><strong>{{ u.full_name }}</strong></td>
+                                <td>{{ u.email }}</td>
+                                <td>Admin</td>
+                                <td>{{ u.created_at.strftime('%Y-%m-%d') if u.created_at else '-' }}</td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="4" class="text-muted">No administrator accounts found.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
                 </div>
             </section>
 
-            <section id="users-section" class="admin-section" style="margin-top: 24px;">
-                <div class="panel">
-                    <div class="panel-header">
-                        <h2>User Accounts</h2>
-                        <p class="text-muted" style="margin-top: 4px;">Modify roles and manage platform users</p>
-                    </div>
-                    <div class="panel-body" style="overflow-x: auto;">
-                        <table class="data-table">
-                            <thead>
-                                <tr>
-                                    <th>Name</th>
-                                    <th>Email</th>
-                                    <th>Current Role</th>
-                                    <th>Status</th>
-                                    <th>Registered</th>
-                                    <th>Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for u in users %}
-                                <tr>
-                                    <td><strong>{{ u.full_name }}</strong></td>
-                                    <td>{{ u.email }}</td>
-                                    <td>
-                                        {% if u.role == 'admin' %}
-                                        <span style="font-weight: 600; color: #1e293b;">Admin</span>
-                                        {% else %}
-                                        <form action="{{ url_for('admin.update_user_role', user_id=u.user_id) }}"
-                                            method="POST" class="inline-form">
-                                            <select name="role" class="form-select-sm" onchange="this.form.submit()">
-                                                <option value="student" {% if u.role=='student' %}selected{% endif %}>
-                                                    Student</option>
-                                                <option value="teacher" {% if u.role=='teacher' %}selected{% endif %}>
-                                                    Teacher</option>
-                                            </select>
-                                        </form>
-                                        {% endif %}
-                                    </td>
-                                    <td>
-                                        {% if u.role == 'admin' %}
-                                        <span class="text-muted">&mdash;</span>
-                                        {% elif u.is_active == 'Active' %}
-                                        <span class="status-indicator status-active">Active</span>
-                                        {% elif u.is_active == 'Away' %}
-                                        <span class="status-indicator status-away">Away</span>
-                                        {% elif u.is_active == 'Busy' %}
-                                        <span class="status-indicator status-busy">Busy</span>
-                                        {% elif u.is_active == 'Invisible' %}
-                                        <span class="status-indicator status-muted">Invisible (Privacy)</span>
-                                        {% else %}
-                                        <span class="status-indicator status-inactive">Inactive</span>
-                                        {% endif %}
-                                    </td>
-                                    <td>{{ u.created_at.strftime('%Y-%m-%d') if u.created_at else '-' }}</td>
-                                    <td>
-                                        <div class="actions-cell">
-                                            {% if u.role != 'admin' %}
-                                            <form action="{{ url_for('admin.toggle_user_status', user_id=u.user_id) }}"
-                                                method="POST" style="display:inline;">
-                                                <button type="submit"
-                                                    class="btn-action {% if u.is_active in ('Active', 'Away', 'Busy') %}btn-warn{% else %}btn-activate{% endif %}">
-                                                    {% if u.is_active in ('Active', 'Away', 'Busy') %}Set Inactive{%
-                                                    else %}Set Active{% endif %}
-                                                </button>
-                                            </form>
+            <!-- Batch Table -->
+            <section class="panel" style="margin-bottom: 20px;">
+                <div class="panel-header"
+                    style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                    <h2>Batches / Grades</h2>
+                    <form action="{{ url_for('admin.add_batch') }}" method="POST"
+                        style="display: flex; gap: 8px; align-items: center;">
+                        <input type="text" name="batch_name" maxlength="80"
+                            placeholder="New batch e.g. BTechEd IT class 2023" class="form-select-sm"
+                            style="width: 190px; padding: 6px 10px;" required>
+                        <button type="submit" class="btn btn-primary"
+                            style="width: auto; margin-top: 0; padding: 6px 14px; font-size: 13px;">Add Batch</button>
+                    </form>
+                </div>
+                <div class="panel-body" style="overflow-x: auto;">
+                    {% if batches %}
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Batch Name</th>
+                                <th style="width: 110px;">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for b in batches %}
+                            <tr>
+                                <td><strong>{{ b.name }}</strong></td>
+                                <td>
+                                    <form action="{{ url_for('admin.delete_batch', batch_id=b.batch_id) }}"
+                                        method="POST" style="display: inline;">
+                                        <button type="submit" class="btn-action btn-danger">Remove</button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% else %}
+                    <p class="text-muted">No batches added yet. Add a batch above to assign teachers and students.</p>
+                    {% endif %}
+                </div>
+            </section>
 
-                                            <button type="button" class="btn-action btn-danger"
-                                                onclick="openDeleteModal('{{ u.user_id }}', '{{ u.full_name|escape }}', '{{ u.email|escape }}')">
-                                                Delete
+            <!-- Teachers Table -->
+            <section class="panel" style="margin-bottom: 20px;">
+                <div class="panel-header">
+                    <h2>Teachers</h2>
+                </div>
+                <div class="panel-body" style="overflow-x: auto;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Email</th>
+                                <th>Role</th>
+                                <th>Batch</th>
+                                <th>Status</th>
+                                <th>Registered</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for u in teachers %}
+                            <tr>
+                                <td><strong>{{ u.full_name }}</strong></td>
+                                <td>{{ u.email }}</td>
+                                <td>
+                                    <form action="{{ url_for('admin.update_user_role', user_id=u.user_id) }}"
+                                        method="POST" class="inline-form">
+                                        <select name="role" class="form-select-sm" onchange="this.form.submit()">
+                                            <option value="student">Student</option>
+                                            <option value="teacher" selected>Teacher</option>
+                                        </select>
+                                    </form>
+                                </td>
+                                <td>
+                                    <form action="{{ url_for('admin.update_user_batch', user_id=u.user_id) }}"
+                                        method="POST" class="inline-form">
+                                        <select name="batch" class="form-select-sm" onchange="this.form.submit()">
+                                            <option value="">Unassigned</option>
+                                            {% for b in batches %}
+                                            <option value="{{ b.name }}" {% if u.batch==b.name %}selected{% endif %}>{{
+                                                b.name }}</option>
+                                            {% endfor %}
+                                        </select>
+                                    </form>
+                                </td>
+                                <td>
+                                    {% if u.is_active == 'Active' %}
+                                    <span class="status-indicator status-active">Active</span>
+                                    {% elif u.is_active == 'Away' %}
+                                    <span class="status-indicator status-away">Away</span>
+                                    {% elif u.is_active == 'Busy' %}
+                                    <span class="status-indicator status-busy">Busy</span>
+                                    {% elif u.is_active == 'Invisible' %}
+                                    <span class="status-indicator status-muted">Invisible</span>
+                                    {% else %}
+                                    <span class="status-indicator status-inactive">Inactive</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ u.created_at.strftime('%Y-%m-%d') if u.created_at else '-' }}</td>
+                                <td>
+                                    <div class="actions-cell">
+                                        <form action="{{ url_for('admin.toggle_user_status', user_id=u.user_id) }}"
+                                            method="POST" style="display:inline;">
+                                            <button type="submit"
+                                                class="btn-action {% if u.is_active in ('Active', 'Away', 'Busy') %}btn-warn{% else %}btn-activate{% endif %}">
+                                                {% if u.is_active in ('Active', 'Away', 'Busy') %}Set Inactive{% else
+                                                %}Set Active{% endif %}
                                             </button>
-                                            {% else %}
-                                            <span style="color: #94a3b8; font-size: 12.5px; font-style: italic;">Protected</span>
-                                            {% endif %}
-                                        </div>
-                                    </td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
+                                        </form>
+                                        <button type="button" class="btn-action btn-danger"
+                                            onclick="openDeleteModal('{{ u.user_id }}', '{{ u.full_name|escape }}', '{{ u.email|escape }}')">Delete</button>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="7" class="text-muted">No teacher accounts found.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- Students Table -->
+            <section class="panel">
+                <div class="panel-header">
+                    <h2>Students</h2>
+                </div>
+                <div class="panel-body" style="overflow-x: auto;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Email</th>
+                                <th>Role</th>
+                                <th>Batch</th>
+                                <th>Status</th>
+                                <th>Registered</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for u in students %}
+                            <tr>
+                                <td><strong>{{ u.full_name }}</strong></td>
+                                <td>{{ u.email }}</td>
+                                <td>
+                                    <form action="{{ url_for('admin.update_user_role', user_id=u.user_id) }}"
+                                        method="POST" class="inline-form">
+                                        <select name="role" class="form-select-sm" onchange="this.form.submit()">
+                                            <option value="student" selected>Student</option>
+                                            <option value="teacher">Teacher</option>
+                                        </select>
+                                    </form>
+                                </td>
+                                <td>
+                                    <form action="{{ url_for('admin.update_user_batch', user_id=u.user_id) }}"
+                                        method="POST" class="inline-form">
+                                        <select name="batch" class="form-select-sm" onchange="this.form.submit()">
+                                            <option value="">Unassigned</option>
+                                            {% for b in batches %}
+                                            <option value="{{ b.name }}" {% if u.batch==b.name %}selected{% endif %}>{{
+                                                b.name }}</option>
+                                            {% endfor %}
+                                        </select>
+                                    </form>
+                                </td>
+                                <td>
+                                    {% if u.is_active == 'Active' %}
+                                    <span class="status-indicator status-active">Active</span>
+                                    {% elif u.is_active == 'Away' %}
+                                    <span class="status-indicator status-away">Away</span>
+                                    {% elif u.is_active == 'Busy' %}
+                                    <span class="status-indicator status-busy">Busy</span>
+                                    {% elif u.is_active == 'Invisible' %}
+                                    <span class="status-indicator status-muted">Invisible</span>
+                                    {% else %}
+                                    <span class="status-indicator status-inactive">Inactive</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ u.created_at.strftime('%Y-%m-%d') if u.created_at else '-' }}</td>
+                                <td>
+                                    <div class="actions-cell">
+                                        <form action="{{ url_for('admin.toggle_user_status', user_id=u.user_id) }}"
+                                            method="POST" style="display:inline;">
+                                            <button type="submit"
+                                                class="btn-action {% if u.is_active in ('Active', 'Away', 'Busy') %}btn-warn{% else %}btn-activate{% endif %}">
+                                                {% if u.is_active in ('Active', 'Away', 'Busy') %}Set Inactive{% else
+                                                %}Set Active{% endif %}
+                                            </button>
+                                        </form>
+                                        <button type="button" class="btn-action btn-danger"
+                                            onclick="openDeleteModal('{{ u.user_id }}', '{{ u.full_name|escape }}', '{{ u.email|escape }}')">Delete</button>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="7" class="text-muted">No student accounts found.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
                 </div>
             </section>
         </main>
@@ -158,10 +292,9 @@
                 aria-label="Close dialog">&times;</button>
         </div>
         <div class="modal-body">
-            <p>Are you sure you want to permanently delete the user account for <strong id="deleteTargetName"></strong>
-                (<span id="deleteTargetEmail"></span>)?</p>
-            <p class="modal-warning-text">This will permanently remove this user and their associated records. This
-                action cannot be reversed.</p>
+            <p>Delete user account for <strong id="deleteTargetName"></strong> (<span id="deleteTargetEmail"></span>)?
+            </p>
+            <p class="modal-warning-text">This action permanently removes the user and their records.</p>
         </div>
         <div class="modal-footer">
             <button type="button" class="btn btn-secondary" onclick="closeDeleteModal()">Cancel</button>
@@ -177,27 +310,17 @@
         document.getElementById('deleteTargetName').textContent = fullName;
         document.getElementById('deleteTargetEmail').textContent = email;
         document.getElementById('deleteUserForm').action = "/admin/user/" + userId + "/delete";
-        const modal = document.getElementById('deleteUserModal');
-        modal.style.display = 'flex';
+        document.getElementById('deleteUserModal').style.display = 'flex';
     }
-
     function closeDeleteModal() {
-        const modal = document.getElementById('deleteUserModal');
-        modal.style.display = 'none';
+        document.getElementById('deleteUserModal').style.display = 'none';
     }
-
-    // Close when clicking outside the dialog card or pressing Escape
     window.addEventListener('click', function (event) {
         const modal = document.getElementById('deleteUserModal');
-        if (event.target === modal) {
-            closeDeleteModal();
-        }
+        if (event.target === modal) closeDeleteModal();
     });
-
     window.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape') {
-            closeDeleteModal();
-        }
+        if (event.key === 'Escape') closeDeleteModal();
     });
 </script>
 {% endblock %}
