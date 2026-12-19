@@ -47,7 +47,6 @@
                         <thead>
                             <tr>
                                 <th>Scenario</th>
-                                <th>Stage</th>
                                 <th>Started</th>
                                 <th>Actions</th>
                             </tr>
@@ -56,16 +55,23 @@
                             {% for s in in_progress %}
                             <tr>
                                 <td><strong>{{ s.scenario.title }}</strong></td>
-                                <td>{{ s.current_state.name if s.current_state else '-' }}</td>
                                 <td>{{ s.started_at.strftime('%Y-%m-%d') if s.started_at else '-' }}</td>
                                 <td>
                                     <div class="actions-cell">
                                         {% if s.scenario and s.scenario.status == 'archived' %}
                                         <span class="status-badge badge-archived">Archived</span>
+                                        {% elif s.scenario and s.scenario.is_past_due %}
+                                        <span class="status-badge badge-archived">Past Due</span>
                                         {% else %}
                                         <a href="{{ url_for('student.simulation_chat', session_id=s.session_id) }}" class="btn-action btn-activate">Resume</a>
                                         {% endif %}
                                         <button type="button" class="btn-action btn-danger" onclick="openAbandonModal('{{ s.session_id }}', '{{ s.scenario.title|escape }}')">End</button>
+                                        {% if s.session_id in deletable_ids %}
+                                        <button type="button" class="btn-action btn-danger"
+                                            data-session-id="{{ s.session_id }}"
+                                            data-scenario-title="{{ s.scenario.title|escape }}"
+                                            onclick="openDeleteAttemptModal(this)">Delete</button>
+                                        {% endif %}
                                     </div>
                                 </td>
                             </tr>
@@ -86,13 +92,18 @@
                     <div class="panel scenario-card">
                         <div class="panel-header">
                             <h2>{{ sc.title }}</h2>
-                            <p class="text-muted" style="font-size: 12.5px;">{{ sc.teacher.full_name if sc.teacher else 'Instructor' }} &bull; Attempts: {{ attempts }}</p>
+                            <p class="text-muted" style="font-size: 12.5px;">
+                                {{ sc.teacher.full_name if sc.teacher else 'Instructor' }} &bull; Attempts: {{ attempts }}
+                                {% if sc.due_date %} &bull; Due: <strong>{{ sc.due_date.strftime('%Y-%m-%d %H:%M') }}</strong>{% endif %}
+                            </p>
                         </div>
                         <div class="panel-body">
-                            <p>{{ sc.description }}</p>
+                            <p class="text-muted" style="font-size: 13.5px;">{{ (sc.description or '') | truncate(120, False, '...') }}</p>
                             <div class="button-group" style="margin-top: 14px;">
                                 {% if sc.status == 'archived' %}
                                 <span class="status-badge badge-archived">Archived</span>
+                                {% elif sc.is_past_due %}
+                                <span class="status-badge badge-archived">Past Due</span>
                                 {% else %}
                                     {% if active_sess %}
                                     <a href="{{ url_for('student.simulation_chat', session_id=active_sess.session_id) }}" class="btn btn-primary" style="width: auto;">Resume</a>
@@ -138,6 +149,25 @@
     </div>
 </div>
 
+<div id="deleteAttemptModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3 class="modal-title">Delete Attempt</h3>
+            <button type="button" class="modal-close-btn" onclick="closeDeleteAttemptModal()">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p>Permanently delete this stage-1 attempt for <strong id="deleteAttemptTitle"></strong>?</p>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" onclick="closeDeleteAttemptModal()">Cancel</button>
+            <form id="deleteAttemptForm" method="POST" action="" style="display: inline;">
+                <input type="hidden" name="next" value="active">
+                <button type="submit" class="btn btn-danger">Delete</button>
+            </form>
+        </div>
+    </div>
+</div>
+
 <script>
     function openAbandonModal(sessionId, title) {
         document.getElementById('abandonScenarioTitle').textContent = title;
@@ -147,5 +177,21 @@
     function closeAbandonModal() {
         document.getElementById('abandonModal').style.display = 'none';
     }
+    function openDeleteAttemptModal(btn) {
+        const sessionId = btn.dataset.sessionId;
+        const title = btn.dataset.scenarioTitle;
+        document.getElementById('deleteAttemptTitle').textContent = title;
+        document.getElementById('deleteAttemptForm').action = '/student/session/' + sessionId + '/delete';
+        document.getElementById('deleteAttemptModal').style.display = 'flex';
+    }
+    function closeDeleteAttemptModal() {
+        document.getElementById('deleteAttemptModal').style.display = 'none';
+    }
+    window.addEventListener('click', function (event) {
+        const abandonModal = document.getElementById('abandonModal');
+        const delModal = document.getElementById('deleteAttemptModal');
+        if (event.target === abandonModal) closeAbandonModal();
+        if (event.target === delModal) closeDeleteAttemptModal();
+    });
 </script>
 {% endblock %}

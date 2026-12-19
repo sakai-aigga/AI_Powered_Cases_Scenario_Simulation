@@ -70,12 +70,20 @@
                                 <td>
                                     <div class="actions-cell">
                                         <a href="{{ url_for('student.session_report', session_id=s.session_id) }}" class="btn-action">View</a>
-                                        {% if s.scenario and s.scenario.status == 'published' %}
+                                        {% if s.scenario and s.scenario.status == 'published' and not s.scenario.is_past_due %}
                                         <form action="{{ url_for('student.start_simulation', scenario_id=s.scenario_id) }}" method="POST" style="display: inline;">
                                             <button type="submit" class="btn-action btn-activate">Retry</button>
                                         </form>
+                                        {% elif s.scenario and s.scenario.is_past_due %}
+                                        <span class="status-badge badge-archived">Past Due</span>
                                         {% elif s.scenario and s.scenario.status == 'archived' %}
                                         <span class="status-badge badge-archived">Archived</span>
+                                        {% endif %}
+                                        {% if s.session_id in deletable_ids %}
+                                        <button type="button" class="btn-action btn-danger"
+                                            data-session-id="{{ s.session_id }}"
+                                            data-scenario-title="{{ (s.scenario.title if s.scenario else 'Simulation')|escape }}"
+                                            onclick="openDeleteAttemptModal(this)">Delete</button>
                                         {% endif %}
                                     </div>
                                 </td>
@@ -94,4 +102,39 @@
         </main>
     </div>
 </div>
+<div id="deleteAttemptModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3 class="modal-title">Delete Attempt</h3>
+            <button type="button" class="modal-close-btn" onclick="closeDeleteAttemptModal()">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p>Permanently delete this stage-1 attempt for <strong id="deleteAttemptTitle"></strong>?</p>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" onclick="closeDeleteAttemptModal()">Cancel</button>
+            <form id="deleteAttemptForm" method="POST" action="" style="display: inline;">
+                <input type="hidden" name="next" value="history">
+                <button type="submit" class="btn btn-danger">Delete</button>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+    function openDeleteAttemptModal(btn) {
+        const sessionId = btn.dataset.sessionId;
+        const title = btn.dataset.scenarioTitle;
+        document.getElementById('deleteAttemptTitle').textContent = title;
+        document.getElementById('deleteAttemptForm').action = '/student/session/' + sessionId + '/delete';
+        document.getElementById('deleteAttemptModal').style.display = 'flex';
+    }
+    function closeDeleteAttemptModal() {
+        document.getElementById('deleteAttemptModal').style.display = 'none';
+    }
+    window.addEventListener('click', function (event) {
+        const delModal = document.getElementById('deleteAttemptModal');
+        if (event.target === delModal) closeDeleteAttemptModal();
+    });
+</script>
 {% endblock %}

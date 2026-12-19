@@ -167,7 +167,11 @@
                                         Stage: {{ s.current_state.name if s.current_state else 'In Progress' }}
                                     </div>
                                 </div>
+                                {% if s.scenario and s.scenario.is_past_due %}
+                                <span class="status-badge badge-archived" style="flex-shrink: 0;">Past Due</span>
+                                {% else %}
                                 <a href="{{ url_for('student.simulation_chat', session_id=s.session_id) }}" class="btn-action btn-activate" style="flex-shrink: 0;">Resume</a>
+                                {% endif %}
                             </div>
                             {% endfor %}
                         </div>
