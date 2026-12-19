@@ -29,11 +29,44 @@ def create_app():
     # Initialize extensions
     db.init_app(app)
 
+    with app.app_context():
+        try:
+            from sqlalchemy import text
+            from app.models import LLMTokenUsage, TeacherBatch
+            LLMTokenUsage.__table__.create(bind=db.engine, checkfirst=True)
+            TeacherBatch.__table__.create(bind=db.engine, checkfirst=True)
+            db.session.execute(
+                text("ALTER TABLE scenarios ADD COLUMN IF NOT EXISTS target_batch VARCHAR(80)")
+            )
+            db.session.execute(
+                text("ALTER TABLE scenarios ADD COLUMN IF NOT EXISTS due_date TIMESTAMP")
+            )
+            db.session.commit()
+        except Exception as exc:
+            app.logger.warning("Schema sync warning: %s", exc)
+            try:
+                db.session.rollback()
+            except Exception:
+                pass
+
+    @app.after_request
+    def disable_dashboard_cache(response):
+        # Prevent browsers from serving stale cached tables after DB updates
+        if not response.headers.get("Cache-Control"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+        return response
+
     # Register blueprints
     from app.routes.auth import auth_bp
     from app.routes.admin import admin_bp
+    from app.routes.teacher import teacher_bp
+    from app.routes.student import student_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(admin_bp)
+    app.register_blueprint(teacher_bp)
+    app.register_blueprint(student_bp)
 
     return app
