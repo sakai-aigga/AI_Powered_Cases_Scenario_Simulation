@@ -60,7 +60,11 @@
                                 <td>{{ s.started_at.strftime('%Y-%m-%d') if s.started_at else '-' }}</td>
                                 <td>
                                     <div class="actions-cell">
+                                        {% if s.scenario and s.scenario.status == 'archived' %}
+                                        <span class="status-badge badge-archived">Archived</span>
+                                        {% else %}
                                         <a href="{{ url_for('student.simulation_chat', session_id=s.session_id) }}" class="btn-action btn-activate">Resume</a>
+                                        {% endif %}
                                         <button type="button" class="btn-action btn-danger" onclick="openAbandonModal('{{ s.session_id }}', '{{ s.scenario.title|escape }}')">End</button>
                                     </div>
                                 </td>
@@ -87,14 +91,18 @@
                         <div class="panel-body">
                             <p>{{ sc.description }}</p>
                             <div class="button-group" style="margin-top: 14px;">
-                                {% if active_sess %}
-                                <a href="{{ url_for('student.simulation_chat', session_id=active_sess.session_id) }}" class="btn btn-primary" style="width: auto;">Resume</a>
+                                {% if sc.status == 'archived' %}
+                                <span class="status-badge badge-archived">Archived</span>
+                                {% else %}
+                                    {% if active_sess %}
+                                    <a href="{{ url_for('student.simulation_chat', session_id=active_sess.session_id) }}" class="btn btn-primary" style="width: auto;">Resume</a>
+                                    {% endif %}
+                                    <form action="{{ url_for('student.start_simulation', scenario_id=sc.scenario_id) }}" method="POST" style="display: inline;">
+                                        <button type="submit" class="btn {{ 'btn-secondary' if active_sess else 'btn-primary' }}" style="width: auto;">
+                                            {{ 'Retry' if attempts > 0 else 'Start' }}
+                                        </button>
+                                    </form>
                                 {% endif %}
-                                <form action="{{ url_for('student.start_simulation', scenario_id=sc.scenario_id) }}" method="POST" style="display: inline;">
-                                    <button type="submit" class="btn {{ 'btn-secondary' if active_sess else 'btn-primary' }}" style="width: auto;">
-                                        {{ 'Retry' if attempts > 0 else 'Start' }}
-                                    </button>
-                                </form>
                             </div>
                         </div>
                     </div>

@@ -35,6 +35,8 @@
                     <form action="{{ url_for('student.start_simulation', scenario_id=sim_session.scenario_id) }}" method="POST" style="display: inline;">
                         <button type="submit" class="btn btn-primary" style="width: auto; margin-top: 0;">Retry</button>
                     </form>
+                    {% elif sim_session.scenario and sim_session.scenario.status == 'archived' %}
+                    <span class="status-badge badge-archived">Archived</span>
                     {% endif %}
                     <a href="{{ url_for('student.performance_history') }}" class="btn btn-secondary">Back</a>
                 </div>
