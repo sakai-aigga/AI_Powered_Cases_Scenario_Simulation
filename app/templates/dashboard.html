@@ -23,8 +23,29 @@
         {% include 'components/nav_bar.html' %}
 
         <main class="main-content-flow">
-            <div class="page-title-row">
-                <h1>Dashboard</h1>
+            <div class="page-title-row" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+                <div>
+                    <h1>Dashboard</h1>
+                    {% if user.role == 'teacher' %}
+                    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px;">
+                        <span class="text-muted" style="font-size: 13px;">Batches:</span>
+                        {% if teacher_batches %}
+                            {% for tb in teacher_batches %}
+                            <span class="status-indicator status-active" style="font-size: 11px;">{{ tb }}</span>
+                            {% endfor %}
+                        {% else %}
+                            <span class="text-muted" style="font-size: 13px;">Unassigned</span>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                </div>
+                {% if user.role == 'teacher' %}
+                <a href="{{ url_for('teacher.create_simulation') }}" class="btn btn-primary" style="width: auto; margin-top: 0;">+ New Scenario</a>
+                {% else %}
+                <div class="text-muted" style="font-size: 13.5px;">
+                    Batch: <strong>{{ user.batch or 'Unassigned' }}</strong>
+                </div>
+                {% endif %}
             </div>
 
             {% with messages = get_flashed_messages(with_categories=true) %}
@@ -40,61 +61,77 @@
             {% if user.role == 'teacher' %}
             <section class="admin-metrics-grid">
                 <div class="admin-metric-card">
-                    <span class="metric-num">{{ stats.total_scenarios if stats else 0 }}</span>
-                    <span class="metric-lbl">Scenarios</span>
+                    <span class="metric-num">{{ stats.published_scenarios if stats else 0 }}</span>
+                    <span class="metric-lbl">Published ({{ stats.total_scenarios if stats else 0 }} total)</span>
                 </div>
                 <div class="admin-metric-card">
-                    <span class="metric-num">{{ stats.published_scenarios if stats else 0 }}</span>
-                    <span class="metric-lbl">Published</span>
+                    <span class="metric-num">{{ stats.batch_count if stats else 0 }}</span>
+                    <span class="metric-lbl">Assigned Batches</span>
                 </div>
                 <div class="admin-metric-card">
                     <span class="metric-num">{{ stats.total_submissions if stats else 0 }}</span>
-                    <span class="metric-lbl">Sessions</span>
+                    <span class="metric-lbl">Student Sessions</span>
                 </div>
                 <div class="admin-metric-card">
-                    <span class="metric-num">{{ stats.completed_submissions if stats else 0 }}</span>
-                    <span class="metric-lbl">Completed</span>
+                    <span class="metric-num">{{ stats.pending_reviews if stats else 0 }}</span>
+                    <span class="metric-lbl">Pending Reviews</span>
                 </div>
             </section>
 
-            <!-- Create Simulation Chatbot Prompt -->
-            <section class="panel chatbot-panel" style="margin-bottom: 20px;">
-                <div class="panel-header">
-                    <h2>Create Simulation</h2>
-                </div>
-                <div class="panel-body">
-                    <form action="{{ url_for('teacher.create_simulation') }}" method="GET" class="chatbot-input-bar" style="border-top: none; padding: 0; background: transparent;">
-                        <div class="chatbot-prompt-row">
-                            <input type="text" name="prompt" class="form-control" placeholder="Describe a case scenario to draft..." required>
-                            <button type="submit" class="btn btn-primary" style="width: auto; margin-top: 0; white-space: nowrap;">Draft</button>
-                        </div>
-                    </form>
-                </div>
-            </section>
-
-            <div class="dashboard-grid">
-                <div id="scenarios-section" class="panel">
-                    <div class="panel-header">
-                        <h2>Case Scenarios</h2>
+            <div class="dashboard-grid" style="align-items: start;">
+                <section class="panel">
+                    <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center;">
+                        <h2>Pending Reviews</h2>
+                        <a href="{{ url_for('teacher.submissions') }}" class="btn-link" style="font-size: 13px;">View All</a>
                     </div>
                     <div class="panel-body">
-                        <div class="button-group" style="margin-top: 4px;">
-                            <a href="{{ url_for('teacher.create_simulation') }}" class="btn btn-primary">New Scenario</a>
-                            <a href="{{ url_for('teacher.scenarios') }}" class="btn btn-secondary">Manage</a>
+                        {% if pending_reviews_list %}
+                        <div style="display: flex; flex-direction: column; gap: 10px;">
+                            {% for sub in pending_reviews_list %}
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc;">
+                                <div style="min-width: 0;">
+                                    <div style="font-weight: 600; font-size: 13.5px; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ sub.student.full_name if sub.student else 'Student' }}</div>
+                                    <div class="text-muted" style="font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                        {{ sub.scenario.title if sub.scenario else 'Scenario' }}
+                                        {% if sub.student and sub.student.batch %} &bull; {{ sub.student.batch }}{% endif %}
+                                    </div>
+                                </div>
+                                <a href="{{ url_for('teacher.review_submission', session_id=sub.session_id) }}" class="btn-action btn-activate" style="flex-shrink: 0;">Review</a>
+                            </div>
+                            {% endfor %}
                         </div>
+                        {% else %}
+                        <p class="text-muted" style="margin: 6px 0;">All caught up! No completed sessions are waiting for review.</p>
+                        {% endif %}
                     </div>
-                </div>
+                </section>
 
-                <div id="submissions-section" class="panel">
-                    <div class="panel-header">
-                        <h2>Student Submissions</h2>
+                <section class="panel">
+                    <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center;">
+                        <h2>Active Scenarios</h2>
+                        <a href="{{ url_for('teacher.scenarios') }}" class="btn-link" style="font-size: 13px;">Manage</a>
                     </div>
                     <div class="panel-body">
-                        <div class="button-group" style="margin-top: 4px;">
-                            <a href="{{ url_for('teacher.submissions') }}" class="btn btn-secondary">View Submissions</a>
+                        {% if published_preview %}
+                        <div style="display: flex; flex-direction: column; gap: 10px;">
+                            {% for sc in published_preview %}
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc;">
+                                <div style="min-width: 0;">
+                                    <div style="font-weight: 600; font-size: 13.5px; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ sc.title }}</div>
+                                    <div class="text-muted" style="font-size: 12px;">
+                                        Batch: <strong>{{ sc.target_batch or 'All Batches' }}</strong> &bull; {{ sc.session_count }} session{{ '' if sc.session_count == 1 else 's' }}
+                                        {% if sc.due_date %} &bull; Due: {{ sc.due_date.strftime('%Y-%m-%d') }}{% endif %}
+                                    </div>
+                                </div>
+                                <a href="{{ url_for('teacher.create_simulation', scenario_id=sc.scenario_id) }}" class="btn-action" style="flex-shrink: 0;">Edit</a>
+                            </div>
+                            {% endfor %}
                         </div>
+                        {% else %}
+                        <p class="text-muted" style="margin: 6px 0;">No published scenarios yet. Create one to assign it to a batch.</p>
+                        {% endif %}
                     </div>
-                </div>
+                </section>
             </div>
 
             {% else %}
@@ -111,34 +148,89 @@
                     <span class="metric-num">{{ stats.completed_count if stats else 0 }}</span>
                     <span class="metric-lbl">Completed</span>
                 </div>
-                <div class="admin-metric-card">
-                    <span class="metric-num">{{ (stats.avg_score ~ '%') if stats and stats.avg_score is not none else '-' }}</span>
-                    <span class="metric-lbl">Avg Score</span>
-                </div>
             </section>
 
-            <div class="dashboard-grid">
-                <div id="simulations-section" class="panel">
-                    <div class="panel-header">
-                        <h2>Active Simulations</h2>
+            <div class="dashboard-grid" style="align-items: start;">
+                <section id="simulations-section" class="panel">
+                    <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center;">
+                        <h2>Continue Learning</h2>
+                        <a href="{{ url_for('student.active_simulations') }}" class="btn-link" style="font-size: 13px;">View All</a>
                     </div>
                     <div class="panel-body">
-                        <div class="button-group" style="margin-top: 4px;">
-                            <a href="{{ url_for('student.active_simulations') }}" class="btn btn-primary">Start Simulation</a>
+                        {% if student_in_progress_list %}
+                        <div style="display: flex; flex-direction: column; gap: 10px;">
+                            {% for s in student_in_progress_list %}
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc;">
+                                <div style="min-width: 0;">
+                                    <div style="font-weight: 600; font-size: 13.5px; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ s.scenario.title if s.scenario else 'Simulation' }}</div>
+                                    <div class="text-muted" style="font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                        Stage: {{ s.current_state.name if s.current_state else 'In Progress' }}
+                                    </div>
+                                </div>
+                                <a href="{{ url_for('student.simulation_chat', session_id=s.session_id) }}" class="btn-action btn-activate" style="flex-shrink: 0;">Resume</a>
+                            </div>
+                            {% endfor %}
                         </div>
+                        {% else %}
+                        <p class="text-muted" style="margin: 6px 0;">No simulations in progress right now. Pick a scenario to get started.</p>
+                        {% endif %}
                     </div>
-                </div>
+                </section>
 
-                <div id="history-section" class="panel">
-                    <div class="panel-header">
-                        <h2>Performance History</h2>
+                <section id="available-section" class="panel">
+                    <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center;">
+                        <h2>Available Scenarios</h2>
+                        <a href="{{ url_for('student.active_simulations') }}" class="btn-link" style="font-size: 13px;">View All</a>
                     </div>
                     <div class="panel-body">
-                        <div class="button-group" style="margin-top: 4px;">
-                            <a href="{{ url_for('student.performance_history') }}" class="btn btn-secondary">Past Sessions</a>
+                        {% if student_available_preview %}
+                        <div style="display: flex; flex-direction: column; gap: 10px;">
+                            {% for sc in student_available_preview %}
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc;">
+                                <div style="min-width: 0;">
+                                    <div style="font-weight: 600; font-size: 13.5px; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ sc.title }}</div>
+                                    <div class="text-muted" style="font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                        {{ sc.teacher.full_name if sc.teacher else 'Instructor' }}{% if sc.target_batch %} &bull; {{ sc.target_batch }}{% endif %}{% if sc.due_date %} &bull; Due {{ sc.due_date.strftime('%Y-%m-%d') }}{% endif %}
+                                    </div>
+                                </div>
+                                <form action="{{ url_for('student.start_simulation', scenario_id=sc.scenario_id) }}" method="POST" style="margin: 0; flex-shrink: 0;">
+                                    <button type="submit" class="btn-action btn-activate">Start</button>
+                                </form>
+                            </div>
+                            {% endfor %}
                         </div>
+                        {% else %}
+                        <p class="text-muted" style="margin: 6px 0;">No new scenarios available for your batch right now.</p>
+                        {% endif %}
                     </div>
-                </div>
+                </section>
+
+                <section id="submitted-section" class="panel">
+                    <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center;">
+                        <h2>Submitted</h2>
+                        <a href="{{ url_for('student.performance_history') }}" class="btn-link" style="font-size: 13px;">Past Sessions</a>
+                    </div>
+                    <div class="panel-body">
+                        {% if student_submitted_list %}
+                        <div style="display: flex; flex-direction: column; gap: 10px;">
+                            {% for s in student_submitted_list %}
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc;">
+                                <div style="min-width: 0;">
+                                    <div style="font-weight: 600; font-size: 13.5px; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ s.scenario.title if s.scenario else 'Simulation' }}</div>
+                                    <div class="text-muted" style="font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                        {% if s.completed_at %}Submitted {{ s.completed_at.strftime('%Y-%m-%d') }}{% else %}Submitted{% endif %}
+                                        &bull; {{ 'Reviewed' if s.reviews else 'Pending Review' }}
+                                    </div>
+                                </div>
+                                <a href="{{ url_for('student.session_report', session_id=s.session_id) }}" class="btn-action" style="flex-shrink: 0;">View Details</a>
+                            </div>
+                            {% endfor %}
+                        </div>
+                        {% else %}
+                        <p class="text-muted" style="margin: 6px 0;">No submitted simulations yet.</p>
+                        {% endif %}
+                    </div>
+                </section>
             </div>
             {% endif %}
         </main>
