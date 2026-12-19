@@ -29,8 +29,10 @@ from app.models import (
     State,
     TeacherReview,
     Transition,
+    User,
 )
 from app.services.file_parser import extract_text_from_file
+from app.services.chat_service import suggest_scenario_structure
 
 teacher_bp = Blueprint("teacher", __name__, url_prefix="/teacher")
 
@@ -95,7 +97,9 @@ def _serialize_scenario_draft(scenario: Scenario) -> dict:
         ],
         "materials": [
             {
+                "material_id": m.material_id,
                 "file_name": m.file_name,
+                "extracted_text": m.extracted_text or "",
                 "uploaded_at": m.uploaded_at.strftime("%Y-%m-%d %H:%M") if m.uploaded_at else "",
             }
             for m in scenario.materials
@@ -129,43 +133,110 @@ def create_simulation():
     )
 
 
+@teacher_bp.route("/api/extract-material", methods=["POST"])
 @teacher_bp.route("/api/draft-chat", methods=["POST"])
 @teacher_required
 def api_draft_chat():
-    """Chatbot endpoint ready for AI scenario drafting; validates uploads and returns status."""
-    prompt_text = (request.form.get("prompt") or "").strip()
-    cached_material_text = request.form.get("extracted_material_text", "").strip()
-
-    material_info = None
-    material_text = cached_material_text
+    """Extracts text from uploaded case material and stores it in scenario_materials."""
     uploaded_file = request.files.get("material")
-    if uploaded_file and uploaded_file.filename:
-        upload_dir = os.path.join(current_app.root_path, "uploads")
-        fname, fpath, extracted, err = extract_text_from_file(uploaded_file, upload_dir)
-        if err and not extracted:
-            return jsonify({"error": err}), 400
-        material_text = extracted
-        material_info = {
-            "file_name": fname,
-            "file_path": fpath,
-            "extracted_text": extracted,
-            "char_count": len(extracted),
-        }
+    scenario_id = (request.form.get("scenario_id") or "").strip() or None
 
-    if not prompt_text and not material_text:
-        return jsonify({"error": "Please enter a scenario description or upload a case study document."}), 400
+    if not uploaded_file or not uploaded_file.filename:
+        return jsonify({"error": "Please select a PDF, DOCX, PPTX, or TXT file."}), 400
 
-    msg = "Input received. The chatbot interface is ready—connect the LLM drafting backend to auto-generate scenarios, or configure the fields manually in the editor below."
-    if material_info:
-        msg = f"Uploaded '{material_info['file_name']}' ({material_info['char_count']} characters extracted). {msg}"
+    upload_dir = os.path.join(current_app.root_path, "uploads")
+    fname, fpath, extracted, err = extract_text_from_file(uploaded_file, upload_dir)
+    if err and not extracted:
+        return jsonify({"error": err}), 400
 
-    result = {
-        "assistant_message": msg,
-        "provider_used": "ready",
-    }
-    if material_info:
-        result["material_info"] = material_info
-    return jsonify(result)
+    teacher_id = session.get("user", {}).get("user_id")
+    is_admin = session.get("user", {}).get("role") == "admin"
+
+    try:
+        scenario = None
+        if scenario_id:
+            scenario = db.session.get(Scenario, scenario_id)
+            if not scenario or (str(scenario.teacher_id) != str(teacher_id) and not is_admin):
+                return jsonify({"error": "Scenario not found or access denied."}), 404
+        else:
+            # Create a draft Scenario shell so scenario_materials.scenario_id FK is satisfied immediately
+            base_title = os.path.splitext(fname)[0].replace("_", " ").strip()[:255] or "Untitled Draft"
+            scenario = Scenario(
+                teacher_id=teacher_id,
+                title=base_title,
+                description="",
+                status="draft",
+            )
+            db.session.add(scenario)
+            db.session.flush()
+
+        material = ScenarioMaterial(
+            scenario_id=scenario.scenario_id,
+            file_name=fname[:255],
+            file_path=fpath[:500],
+            extracted_text=extracted,
+        )
+        db.session.add(material)
+        db.session.commit()
+
+        return jsonify({
+            "scenario_id": str(scenario.scenario_id),
+            "material_info": {
+                "material_id": material.material_id,
+                "file_name": material.file_name,
+                "extracted_text": material.extracted_text or "",
+                "char_count": len(material.extracted_text or ""),
+                "uploaded_at": material.uploaded_at.strftime("%Y-%m-%d %H:%M") if material.uploaded_at else "",
+            },
+        })
+    except Exception as exc:
+        db.session.rollback()
+        return jsonify({"error": f"Could not store extracted material: {exc}"}), 500
+
+
+@teacher_bp.route("/api/material/<int:material_id>/delete", methods=["POST"])
+@teacher_required
+def delete_material(material_id):
+    """Deletes an extracted material record from scenario_materials."""
+    material = db.session.get(ScenarioMaterial, material_id)
+    if not material:
+        return jsonify({"error": "Material not found."}), 404
+
+    teacher_id = session.get("user", {}).get("user_id")
+    is_admin = session.get("user", {}).get("role") == "admin"
+    if str(material.scenario.teacher_id) != str(teacher_id) and not is_admin:
+        return jsonify({"error": "Access denied."}), 403
+
+    try:
+        if material.file_path and os.path.exists(material.file_path):
+            os.remove(material.file_path)
+    except OSError:
+        pass
+
+    db.session.delete(material)
+    db.session.commit()
+    return jsonify({"success": True})
+
+
+@teacher_bp.route("/api/suggest-scenario", methods=["POST"])
+@teacher_required
+def api_suggest_scenario():
+    """Uses Gemini API (from Admin DB config) to suggest Case Factors, Story Stages,
+    Decision Paths, and Grading Criteria from the case title and description.
+    """
+    payload = request.get_json(silent=True) or {}
+    title = (payload.get("title") or "").strip()
+    description = (payload.get("description") or "").strip()
+    material_text = (payload.get("extracted_material_text") or "").strip()
+
+    if not title or not description:
+        return jsonify({"error": "Please enter both a Case Title and Case Brief before generating suggestions."}), 400
+
+    try:
+        result = suggest_scenario_structure(title, description, material_text)
+        return jsonify(result)
+    except Exception as exc:
+        return jsonify({"error": f"Could not generate suggestions: {exc}"}), 502
 
 
 @teacher_bp.route("/api/save-scenario", methods=["POST"])
@@ -331,8 +402,8 @@ def save_scenario():
                 )
             )
 
-        # Attach Uploaded Case Material if present
-        if material_info and material_info.get("file_name"):
+        # Attach Uploaded Case Material if not already persisted in scenario_materials
+        if material_info and material_info.get("file_name") and not material_info.get("material_id"):
             db.session.add(
                 ScenarioMaterial(
                     scenario_id=scenario.scenario_id,
@@ -432,26 +503,84 @@ def delete_scenario(scenario_id):
 @teacher_bp.route("/submissions")
 @teacher_required
 def submissions():
-    """Lists all student simulation sessions for scenarios owned by this teacher."""
+    """Lists student simulation attempts grouped student-wise and filterable by assigned batch."""
     teacher_id = session.get("user", {}).get("user_id")
     is_admin = session.get("user", {}).get("role") == "admin"
+    teacher_user = db.session.get(User, teacher_id) if teacher_id else None
+    teacher_batch = teacher_user.batch if teacher_user else None
 
-    query = SimulationSession.query.join(Scenario, SimulationSession.scenario_id == Scenario.scenario_id)
+    requested_batch = request.args.get("batch")
+    if requested_batch is None:
+        selected_batch = teacher_batch if teacher_batch else "all"
+    else:
+        selected_batch = requested_batch.strip() or "all"
+
+    query = (
+        SimulationSession.query.join(Scenario, SimulationSession.scenario_id == Scenario.scenario_id)
+        .join(User, SimulationSession.student_id == User.user_id)
+    )
     if not is_admin:
-        query = query.filter(Scenario.teacher_id == teacher_id)
-    sessions = query.order_by(SimulationSession.started_at.desc()).all()
+        if teacher_batch:
+            query = query.filter(db.or_(Scenario.teacher_id == teacher_id, User.batch == teacher_batch))
+        else:
+            query = query.filter(Scenario.teacher_id == teacher_id)
+
+    if selected_batch != "all":
+        query = query.filter(User.batch == selected_batch)
+
+    sessions = query.order_by(SimulationSession.started_at.asc()).all()
+
+    # Compute chronological attempt numbers per (student, scenario) and group student-wise
+    per_pair_count = {}
+    grouped = {}
+    for s in sessions:
+        pair_key = (s.student_id, s.scenario_id)
+        per_pair_count[pair_key] = per_pair_count.get(pair_key, 0) + 1
+        attempt_num = per_pair_count[pair_key]
+
+        stu = s.student
+        stu_key = str(s.student_id)
+        if stu_key not in grouped:
+            grouped[stu_key] = {
+                "student": stu,
+                "attempts": [],
+            }
+        grouped[stu_key]["attempts"].append({
+            "session": s,
+            "attempt_num": attempt_num,
+        })
+
+    # Show most recent attempts first inside each student group, and sort students by name
+    student_groups = sorted(
+        grouped.values(),
+        key=lambda g: (g["student"].full_name or "").lower() if g["student"] else "",
+    )
+    for g in student_groups:
+        g["attempts"].reverse()
+
+    distinct_batches = [
+        row[0]
+        for row in db.session.query(User.batch)
+        .filter(User.batch.isnot(None), User.batch != "")
+        .distinct()
+        .order_by(User.batch.asc())
+        .all()
+    ]
 
     return render_template(
         "teacher/submissions.html",
         user=session.get("user"),
-        sessions=sessions,
+        student_groups=student_groups,
+        teacher_batch=teacher_batch,
+        selected_batch=selected_batch,
+        batches=distinct_batches,
     )
 
 
 @teacher_bp.route("/submissions/<uuid:session_id>", methods=["GET", "POST"])
 @teacher_required
 def review_submission(session_id):
-    """Displays full student transcript, FSM variable state, SAW score breakdown, and teacher review form."""
+    """Displays full student transcript, hidden variable state, and teacher review form."""
     sim_session = db.session.get(SimulationSession, session_id)
     if not sim_session:
         flash("Student session not found.", "error")
@@ -459,8 +588,12 @@ def review_submission(session_id):
 
     teacher_id = session.get("user", {}).get("user_id")
     is_admin = session.get("user", {}).get("role") == "admin"
-    if str(sim_session.scenario.teacher_id) != str(teacher_id) and not is_admin:
-        flash("You can only review sessions for scenarios you authored.", "error")
+    teacher_user = db.session.get(User, teacher_id) if teacher_id else None
+    same_batch = bool(
+        teacher_user and teacher_user.batch and sim_session.student and sim_session.student.batch == teacher_user.batch
+    )
+    if str(sim_session.scenario.teacher_id) != str(teacher_id) and not same_batch and not is_admin:
+        flash("You can only review sessions for your scenarios or your assigned batch.", "error")
         return redirect(url_for("teacher.submissions"))
 
     if request.method == "POST":
