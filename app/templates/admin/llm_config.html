@@ -59,6 +59,7 @@
                                 <div class="form-group">
                                     <label for="active_provider">Active Primary Provider</label>
                                     <select id="active_provider" name="active_provider" class="form-control">
+                                        <option value="llamacpp" {% if llm_config and llm_config.active_provider == 'llamacpp' %}selected{% endif %}>Local llama.cpp (Qwen 3.5 4B - localhost:8080)</option>
                                         <option value="gemini" {% if llm_config and llm_config.active_provider == 'gemini' %}selected{% endif %}>Gemini API (Google)</option>
                                         <option value="groq" {% if llm_config and llm_config.active_provider == 'groq' %}selected{% endif %}>Groq API (High Speed)</option>
                                     </select>
@@ -67,6 +68,7 @@
                                 <div class="form-group">
                                     <label for="fallback_provider">Secondary Fallback Provider</label>
                                     <select id="fallback_provider" name="fallback_provider" class="form-control">
+                                        <option value="llamacpp" {% if llm_config and llm_config.fallback_provider == 'llamacpp' %}selected{% endif %}>Local llama.cpp (localhost:8080)</option>
                                         <option value="groq" {% if llm_config and llm_config.fallback_provider == 'groq' %}selected{% endif %}>Groq API</option>
                                         <option value="gemini" {% if llm_config and llm_config.fallback_provider == 'gemini' %}selected{% endif %}>Gemini API</option>
                                     </select>
@@ -81,6 +83,20 @@
                             </div>
 
                             <hr style="margin: 22px 0; border: none; border-top: 1px solid #e2e8f0;">
+
+                            <div class="provider-box" style="margin-bottom: 18px;">
+                                <h3 style="font-size: 15px; margin-bottom: 12px; color: #1e293b;">Local llama.cpp Configuration</h3>
+                                <div class="form-row-2">
+                                    <div class="form-group">
+                                        <label for="llamacpp_endpoint">Server Endpoint URL</label>
+                                        <input type="text" id="llamacpp_endpoint" name="llamacpp_endpoint" class="form-control" value="{{ (llamacpp_provider.config.get('endpoint_url') if llamacpp_provider and llamacpp_provider.config else 'http://localhost:8080/v1/chat/completions') }}">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="llamacpp_model">Model Identifier</label>
+                                        <input type="text" id="llamacpp_model" name="llamacpp_model" class="form-control" value="{{ llamacpp_provider.model_identifier if llamacpp_provider else 'unsloth/Qwen3.5-4B-GGUF:Q4_K_M' }}">
+                                    </div>
+                                </div>
+                            </div>
 
                             <div class="form-row-2">
                                 <div class="provider-box">
@@ -184,6 +200,8 @@
             gemini_model: form.gemini_model.value,
             groq_api_key: form.groq_api_key.value,
             groq_model: form.groq_model.value,
+            llamacpp_endpoint: form.llamacpp_endpoint.value,
+            llamacpp_model: form.llamacpp_model.value,
             temperature: form.temperature.value,
             max_tokens: form.max_tokens.value,
             timestamp: new Date().toISOString()
@@ -218,6 +236,8 @@
             if (draft.gemini_model !== undefined) form.gemini_model.value = draft.gemini_model;
             if (draft.groq_api_key !== undefined) form.groq_api_key.value = draft.groq_api_key;
             if (draft.groq_model !== undefined) form.groq_model.value = draft.groq_model;
+            if (draft.llamacpp_endpoint !== undefined) form.llamacpp_endpoint.value = draft.llamacpp_endpoint;
+            if (draft.llamacpp_model !== undefined) form.llamacpp_model.value = draft.llamacpp_model;
             if (draft.temperature !== undefined) {
                 form.temperature.value = draft.temperature;
                 updateTempBadge(draft.temperature);
