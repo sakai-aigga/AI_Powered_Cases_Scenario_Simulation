@@ -1,9 +1,7 @@
-"""
-Authentication Controller
-Handles user registration, login, profile management, and dashboard sessions.
-Database interaction is strictly DML queries (SELECT, INSERT, UPDATE) on existing tables.
+"""Auth Controller
 """
 
+import uuid
 from flask import Blueprint, render_template, request, redirect, url_for, session, flash
 from app.models import db, User
 
@@ -33,16 +31,17 @@ def login():
             user = User.query.filter(db.func.lower(User.email) == email).first()
 
             if user and user.check_password(password):
-                # Update presence status to Active on login (preserve Invisible privacy mode if set)
-                if user.is_active != "Invisible":
+                # Update presence status to Active on login for non-admin accounts (preserve Invisible privacy mode if set)
+                if user.role != "admin" and user.is_active != "Invisible":
                     user.is_active = "Active"
-                db.session.commit()
+                    db.session.commit()
 
                 session["user"] = {
                     "user_id": str(user.user_id),
                     "full_name": user.full_name,
                     "email": user.email,
                     "role": user.role,
+                    "batch": user.batch,
                     "is_active": user.is_active
                 }
 
@@ -98,7 +97,7 @@ def register():
             db.session.add(new_user)
             db.session.commit()
 
-            flash("Your account has been created successfully. Please sign in.", "success")
+            flash("Account has been created successfully. Please sign in.", "success")
             return redirect(url_for("auth.login"))
 
         except Exception:
@@ -114,16 +113,114 @@ def dashboard():
     if not user_session:
         return redirect(url_for("auth.login"))
 
-    # Administrator does not use default dashboard; redirected directly to Admin Console
+    # Admin redirected to Admin Console
     if user_session.get("role") == "admin":
         return redirect(url_for("admin.dashboard"))
 
-    return render_template("dashboard.html", user=user_session)
+    from app.models import Scenario, SimulationSession, get_teacher_batch_names
+
+    raw_user_id = user_session.get("user_id")
+    try:
+        user_id = uuid.UUID(str(raw_user_id)) if raw_user_id else None
+    except (ValueError, TypeError):
+        user_id = None
+    role = user_session.get("role")
+    db.session.expire_all()
+    db_user = db.session.get(User, user_id) if user_id else None
+    if db_user:
+        user_session["batch"] = db_user.batch
+        session["user"] = user_session
+        session.modified = True
+    stats = {}
+    teacher_batches = []
+    pending_reviews_list = []
+    published_preview = []
+    student_in_progress_list = []
+    student_available_preview = []
+    student_submitted_list = []
+
+    if role == "teacher":
+        teacher_batches = get_teacher_batch_names(user_id, db_user.batch if db_user else None)
+        scenarios = (
+            Scenario.query.filter_by(teacher_id=user_id)
+            .order_by(Scenario.created_at.desc())
+            .all()
+        )
+        submissions = (
+            SimulationSession.query.join(Scenario, SimulationSession.scenario_id == Scenario.scenario_id)
+            .filter(Scenario.teacher_id == user_id)
+            .order_by(SimulationSession.completed_at.desc(), SimulationSession.started_at.desc())
+            .all()
+        )
+        session_counts = {}
+        for sub in submissions:
+            session_counts[sub.scenario_id] = session_counts.get(sub.scenario_id, 0) + 1
+
+        pending_reviews_all = [
+            s for s in submissions if s.status == "completed" and not s.reviews
+        ]
+        pending_reviews_list = pending_reviews_all[:4]
+        published_scenarios = [s for s in scenarios if s.status == "published"]
+        published_preview = [
+            {
+                "scenario_id": s.scenario_id,
+                "title": s.title,
+                "target_batch": s.target_batch,
+                "due_date": s.due_date,
+                "session_count": session_counts.get(s.scenario_id, 0),
+            }
+            for s in published_scenarios[:4]
+        ]
+        stats = {
+            "total_scenarios": len(scenarios),
+            "published_scenarios": len(published_scenarios),
+            "batch_count": len(teacher_batches),
+            "total_submissions": len(submissions),
+            "pending_reviews": len(pending_reviews_all),
+        }
+    else:
+        student_batch = db_user.batch if db_user else user_session.get("batch")
+        all_student_sessions = (
+            SimulationSession.query.filter_by(student_id=user_id)
+            .order_by(SimulationSession.started_at.desc())
+            .all()
+        )
+        in_progress_sessions = [s for s in all_student_sessions if s.status == "in_progress"]
+        completed_sessions = [s for s in all_student_sessions if s.status == "completed"]
+        attempted_scenario_ids = {
+            s.scenario_id for s in all_student_sessions if s.status in ("in_progress", "completed")
+        }
+        published_all = Scenario.query.filter_by(status="published").order_by(Scenario.created_at.desc()).all()
+        available_scenarios = [
+            sc for sc in published_all
+            if sc.scenario_id not in attempted_scenario_ids
+            and not sc.is_past_due
+            and (not sc.target_batch or (student_batch and sc.target_batch.strip().lower() == student_batch.strip().lower()))
+        ]
+        student_in_progress_list = in_progress_sessions[:4]
+        student_available_preview = available_scenarios[:4]
+        student_submitted_list = completed_sessions[:4]
+        stats = {
+            "in_progress_count": len(in_progress_sessions),
+            "available_count": len(available_scenarios),
+            "completed_count": len(completed_sessions),
+        }
+
+    return render_template(
+        "dashboard.html",
+        user=user_session,
+        stats=stats,
+        teacher_batches=teacher_batches,
+        pending_reviews_list=pending_reviews_list,
+        published_preview=published_preview,
+        student_in_progress_list=student_in_progress_list,
+        student_available_preview=student_available_preview,
+        student_submitted_list=student_submitted_list,
+    )
 
 
 @auth_bp.route("/profile")
 def profile():
-    """Profile page for viewing and editing account information and password."""
     user_session = session.get("user")
     if not user_session:
         flash("Please sign in to access your profile.", "info")
@@ -139,7 +236,7 @@ def profile():
 
 @auth_bp.route("/profile/update-info", methods=["POST"])
 def update_profile_info():
-    """Updates full name and assigned email address via direct query."""
+    """Updates profile information"""
     user_session = session.get("user")
     if not user_session:
         return redirect(url_for("auth.login"))
@@ -163,7 +260,7 @@ def update_profile_info():
         flash("Email address cannot exceed 150 characters.", "error")
         return redirect(url_for("auth.profile"))
 
-    # Check if another user already has this email
+    # Check for duplicate email
     existing = User.query.filter(
         db.func.lower(User.email) == email,
         User.user_id != user.user_id
@@ -243,6 +340,10 @@ def update_status():
     if not user:
         return redirect(url_for("auth.login"))
 
+    if user.role == "admin":
+        flash("Administrators do not have presence tracking.", "info")
+        return redirect(url_for("auth.profile"))
+
     new_status = request.form.get("status", "").strip()
     allowed_statuses = ("Active", "Inactive", "Away", "Busy", "Invisible")
 
@@ -275,7 +376,7 @@ def logout():
     if user_session and user_session.get("user_id"):
         try:
             user = db.session.get(User, user_session["user_id"])
-            if user:
+            if user and user.role != "admin":
                 user.is_active = "Inactive"
                 db.session.commit()
         except Exception:
