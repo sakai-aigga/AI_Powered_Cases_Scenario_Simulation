@@ -24,10 +24,7 @@
         {% include 'components/nav_bar.html' %}
         <main class="main-content-flow">
             <div class="page-title-row">
-                <div>
-                    <h1>My Performance History</h1>
-                    <p class="text-muted">Review completed case simulations, Simple Additive Weighting (SAW) scores, transcripts, and instructor feedback.</p>
-                </div>
+                <h1>Performance History</h1>
             </div>
 
             {% with messages = get_flashed_messages(with_categories=true) %}
@@ -47,29 +44,38 @@
                         <thead>
                             <tr>
                                 <th>Scenario</th>
+                                <th>Attempt</th>
                                 <th>Status</th>
-                                <th>SAW Score</th>
-                                <th>Instructor Score</th>
-                                <th>Completed</th>
-                                <th>Report</th>
+                                <th>Score</th>
+                                <th>Submitted</th>
+                                <th>Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             {% for s in sessions %}
+                            {% set rev = s.reviews[0] if s.reviews else None %}
+                            {% set sub_date = s.completed_at or s.started_at %}
                             <tr>
                                 <td><strong>{{ s.scenario.title if s.scenario else '-' }}</strong></td>
+                                <td>#{{ attempt_numbers.get(s.session_id, 1) }}</td>
                                 <td><span class="status-badge badge-{{ s.status }}">{{ s.status|replace('_', ' ')|capitalize }}</span></td>
-                                <td>{{ "%.2f"|format(s.saw_final_score) ~ '%' if s.saw_final_score is not none else '-' }}</td>
                                 <td>
-                                    {% if s.reviews and s.reviews[0].adjusted_score is not none %}
-                                    <strong>{{ "%.2f"|format(s.reviews[0].adjusted_score) }}%</strong>
+                                    {% if rev and rev.adjusted_score is not none %}
+                                    <strong>{{ "%.2f"|format(rev.adjusted_score) }}%</strong>
                                     {% else %}
                                     <span class="text-muted">Pending Review</span>
                                     {% endif %}
                                 </td>
-                                <td>{{ s.completed_at.strftime('%Y-%m-%d %H:%M') if s.completed_at else '-' }}</td>
+                                <td>{{ sub_date.strftime('%Y-%m-%d %H:%M') if sub_date else '-' }}</td>
                                 <td>
-                                    <a href="{{ url_for('student.session_report', session_id=s.session_id) }}" class="btn-action">View Report &amp; Transcript</a>
+                                    <div class="actions-cell">
+                                        <a href="{{ url_for('student.session_report', session_id=s.session_id) }}" class="btn-action">View</a>
+                                        {% if s.scenario and s.scenario.status == 'published' %}
+                                        <form action="{{ url_for('student.start_simulation', scenario_id=s.scenario_id) }}" method="POST" style="display: inline;">
+                                            <button type="submit" class="btn-action btn-activate">Retry</button>
+                                        </form>
+                                        {% endif %}
+                                    </div>
                                 </td>
                             </tr>
                             {% endfor %}
@@ -77,8 +83,8 @@
                     </table>
                     {% else %}
                     <div class="empty-state">
-                        <p>You have not completed any case simulations yet.</p>
-                        <a href="{{ url_for('student.active_simulations') }}" class="btn btn-primary" style="width: auto; margin-top: 12px;">Browse Active Simulations</a>
+                        <p>No past sessions yet.</p>
+                        <a href="{{ url_for('student.active_simulations') }}" class="btn btn-primary" style="width: auto; margin-top: 12px;">Active Simulations</a>
                     </div>
                     {% endif %}
                 </div>

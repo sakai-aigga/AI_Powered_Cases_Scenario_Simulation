@@ -44,14 +44,22 @@ def student_required(f):
 @student_bp.route("/simulations")
 @student_required
 def active_simulations():
-    """Shows the student's active in-progress sessions and available published scenarios."""
+    """Shows the student's active in-progress sessions, attempt counts, and available scenarios."""
     student_id = session.get("user", {}).get("user_id")
 
-    in_progress = (
-        SimulationSession.query.filter_by(student_id=student_id, status="in_progress")
+    all_sessions = (
+        SimulationSession.query.filter_by(student_id=student_id)
         .order_by(SimulationSession.started_at.desc())
         .all()
     )
+    in_progress = [s for s in all_sessions if s.status == "in_progress"]
+    attempt_counts = {}
+    active_by_scenario = {}
+    for s in all_sessions:
+        attempt_counts[s.scenario_id] = attempt_counts.get(s.scenario_id, 0) + 1
+        if s.status == "in_progress" and s.scenario_id not in active_by_scenario:
+            active_by_scenario[s.scenario_id] = s
+
     published_scenarios = (
         Scenario.query.filter_by(status="published")
         .order_by(Scenario.created_at.desc())
@@ -63,6 +71,8 @@ def active_simulations():
         user=session.get("user"),
         in_progress=in_progress,
         scenarios=published_scenarios,
+        attempt_counts=attempt_counts,
+        active_by_scenario=active_by_scenario,
     )
 
 
@@ -106,14 +116,6 @@ def start_simulation(scenario_id):
             )
         )
 
-    db.session.add(
-        ChatMessage(
-            session_id=sim_session.session_id,
-            state_id=initial_state.state_id,
-            sender="persona",
-            content=f"Welcome to '{scenario.title}'. ({initial_state.name}) — Chat UI is ready for backend integration.",
-        )
-    )
     db.session.commit()
 
     return redirect(url_for("student.simulation_chat", session_id=sim_session.session_id))
@@ -176,7 +178,7 @@ def send_message(session_id):
     db.session.commit()
 
     return jsonify({
-        "persona_reply": "Message logged. The FSM, SAW, and LLM chat-handling backend is ready to be connected.",
+        "persona_reply": None,
         "state_name": current_state.name,
         "state_type": current_state.state_type,
         "transitioned": False,
@@ -211,19 +213,24 @@ def performance_history():
     """Displays the student's past completed and concluded simulation sessions."""
     student_id = session.get("user", {}).get("user_id")
 
-    past_sessions = (
-        SimulationSession.query.filter(
-            SimulationSession.student_id == student_id,
-            SimulationSession.status.in_(["completed", "abandoned"]),
-        )
-        .order_by(SimulationSession.started_at.desc())
+    all_sessions_asc = (
+        SimulationSession.query.filter_by(student_id=student_id)
+        .order_by(SimulationSession.started_at.asc())
         .all()
     )
+    attempt_numbers = {}
+    per_scenario_counter = {}
+    for s in all_sessions_asc:
+        per_scenario_counter[s.scenario_id] = per_scenario_counter.get(s.scenario_id, 0) + 1
+        attempt_numbers[s.session_id] = per_scenario_counter[s.scenario_id]
+
+    past_sessions = [s for s in reversed(all_sessions_asc) if s.status in ("completed", "abandoned")]
 
     return render_template(
         "student/performance_history.html",
         user=session.get("user"),
         sessions=past_sessions,
+        attempt_numbers=attempt_numbers,
     )
 
 

@@ -23,45 +23,35 @@
     <div class="layout-with-sidebar">
         {% include 'components/nav_bar.html' %}
         <main class="main-content-flow">
+            {% set rev = reviews[0] if reviews else None %}
+            {% set sub_date = sim_session.completed_at or sim_session.started_at %}
             <div class="page-title-row" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
                 <div>
                     <h1>{{ sim_session.scenario.title }}</h1>
-                    <p class="text-muted">{{ sim_session.current_state.name if sim_session.current_state else '-' }}</p>
+                    <p class="text-muted">Submitted: {{ sub_date.strftime('%Y-%m-%d %H:%M') if sub_date else '-' }}</p>
                 </div>
-                <a href="{{ url_for('student.performance_history') }}" class="btn btn-secondary">Back</a>
+                <div class="button-group" style="margin-top: 0;">
+                    {% if sim_session.scenario and sim_session.scenario.status == 'published' %}
+                    <form action="{{ url_for('student.start_simulation', scenario_id=sim_session.scenario_id) }}" method="POST" style="display: inline;">
+                        <button type="submit" class="btn btn-primary" style="width: auto; margin-top: 0;">Retry</button>
+                    </form>
+                    {% endif %}
+                    <a href="{{ url_for('student.performance_history') }}" class="btn btn-secondary">Back</a>
+                </div>
             </div>
 
             <div class="dashboard-grid">
                 <div class="panel">
                     <div class="panel-header">
-                        <h2>Score Breakdown</h2>
-                        <p class="text-muted">Final: <strong>{{ "%.2f"|format(sim_session.saw_final_score) ~ '%' if sim_session.saw_final_score is not none else '-' }}</strong></p>
+                        <h2>Final Score</h2>
                     </div>
-                    <div class="panel-body" style="overflow-x: auto;">
-                        {% if criterion_scores %}
-                        <table class="data-table">
-                            <thead>
-                                <tr>
-                                    <th>Criterion</th>
-                                    <th>Weight</th>
-                                    <th>Raw</th>
-                                    <th>Weighted</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for cs in criterion_scores %}
-                                <tr>
-                                    <td>{{ cs.criterion.name }}</td>
-                                    <td>{{ "%.2f"|format(cs.criterion.weight) }}</td>
-                                    <td>{{ "%.2f"|format(cs.raw_value) }}</td>
-                                    <td><strong>{{ "%.3f"|format(cs.weighted_score) }}</strong></td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
+                    <div class="panel-body">
+                        {% if rev and rev.adjusted_score is not none %}
+                        <p style="font-size: 24px; font-weight: 700; color: #0f172a;">{{ "%.2f"|format(rev.adjusted_score) }}%</p>
                         {% else %}
-                        <p class="text-muted">No breakdown available.</p>
+                        <p class="text-muted">Pending Review</p>
                         {% endif %}
+                        <p class="text-muted" style="font-size: 13px; margin-top: 6px;">Submission Date: {{ sub_date.strftime('%Y-%m-%d %H:%M') if sub_date else '-' }}</p>
                     </div>
                 </div>
 
@@ -70,14 +60,10 @@
                         <h2>Instructor Feedback</h2>
                     </div>
                     <div class="panel-body">
-                        {% if reviews %}
-                        {% set rev = reviews[0] %}
-                        {% if rev.adjusted_score is not none %}
-                        <p style="margin-bottom: 8px;"><strong>Score:</strong> {{ "%.2f"|format(rev.adjusted_score) }}%</p>
-                        {% endif %}
-                        <p>{{ rev.feedback or '-' }}</p>
+                        {% if rev %}
+                        <p>{{ rev.feedback or 'Reviewed.' }}</p>
                         {% else %}
-                        <p class="text-muted">Pending review.</p>
+                        <p class="text-muted">Pending Review</p>
                         {% endif %}
                     </div>
                 </div>

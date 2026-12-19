@@ -24,10 +24,7 @@
         {% include 'components/nav_bar.html' %}
         <main class="main-content-flow">
             <div class="page-title-row">
-                <div>
-                    <h1>Active Simulations</h1>
-                    <p class="text-muted">Resume an ongoing roleplay session or start a new published case study simulation.</p>
-                </div>
+                <h1>Active Simulations</h1>
             </div>
 
             {% with messages = get_flashed_messages(with_categories=true) %}
@@ -41,17 +38,16 @@
             {% endwith %}
 
             {% if in_progress %}
-            <section class="panel" style="margin-bottom: 24px;">
+            <section class="panel" style="margin-bottom: 20px;">
                 <div class="panel-header">
-                    <h2>In-Progress Sessions</h2>
-                    <p class="text-muted">Continue where you left off in your active case simulations.</p>
+                    <h2>In Progress</h2>
                 </div>
                 <div class="panel-body" style="overflow-x: auto;">
                     <table class="data-table">
                         <thead>
                             <tr>
-                                <th>Case Scenario</th>
-                                <th>Current Milestone</th>
+                                <th>Scenario</th>
+                                <th>Stage</th>
                                 <th>Started</th>
                                 <th>Actions</th>
                             </tr>
@@ -60,12 +56,12 @@
                             {% for s in in_progress %}
                             <tr>
                                 <td><strong>{{ s.scenario.title }}</strong></td>
-                                <td>{{ s.current_state.name if s.current_state else 'In Progress' }}</td>
-                                <td>{{ s.started_at.strftime('%Y-%m-%d %H:%M') if s.started_at else '-' }}</td>
+                                <td>{{ s.current_state.name if s.current_state else '-' }}</td>
+                                <td>{{ s.started_at.strftime('%Y-%m-%d') if s.started_at else '-' }}</td>
                                 <td>
                                     <div class="actions-cell">
-                                        <a href="{{ url_for('student.simulation_chat', session_id=s.session_id) }}" class="btn-action btn-activate">Resume Chat</a>
-                                        <button type="button" class="btn-action btn-danger" onclick="openAbandonModal('{{ s.session_id }}', '{{ s.scenario.title|escape }}')">End Session</button>
+                                        <a href="{{ url_for('student.simulation_chat', session_id=s.session_id) }}" class="btn-action btn-activate">Resume</a>
+                                        <button type="button" class="btn-action btn-danger" onclick="openAbandonModal('{{ s.session_id }}', '{{ s.scenario.title|escape }}')">End</button>
                                     </div>
                                 </td>
                             </tr>
@@ -77,20 +73,29 @@
             {% endif %}
 
             <section>
-                <h2 style="font-size: 18px; font-weight: 600; color: #0f172a; margin-bottom: 14px;">Available Case Scenarios</h2>
+                <h2 style="font-size: 17px; font-weight: 600; color: #0f172a; margin-bottom: 12px;">Available Scenarios</h2>
                 {% if scenarios %}
                 <div class="dashboard-grid">
                     {% for sc in scenarios %}
+                    {% set attempts = attempt_counts.get(sc.scenario_id, 0) %}
+                    {% set active_sess = active_by_scenario.get(sc.scenario_id) %}
                     <div class="panel scenario-card">
                         <div class="panel-header">
                             <h2>{{ sc.title }}</h2>
-                            <p class="text-muted" style="font-size: 12.5px; margin-top: 2px;">Instructor: {{ sc.teacher.full_name if sc.teacher else 'Faculty' }} &bull; {{ sc.states|length }} Stages</p>
+                            <p class="text-muted" style="font-size: 12.5px;">{{ sc.teacher.full_name if sc.teacher else 'Instructor' }} &bull; Attempts: {{ attempts }}</p>
                         </div>
                         <div class="panel-body">
                             <p>{{ sc.description }}</p>
-                            <form action="{{ url_for('student.start_simulation', scenario_id=sc.scenario_id) }}" method="POST" style="margin-top: 16px;">
-                                <button type="submit" class="btn btn-primary" style="width: auto;">Start Simulation</button>
-                            </form>
+                            <div class="button-group" style="margin-top: 14px;">
+                                {% if active_sess %}
+                                <a href="{{ url_for('student.simulation_chat', session_id=active_sess.session_id) }}" class="btn btn-primary" style="width: auto;">Resume</a>
+                                {% endif %}
+                                <form action="{{ url_for('student.start_simulation', scenario_id=sc.scenario_id) }}" method="POST" style="display: inline;">
+                                    <button type="submit" class="btn {{ 'btn-secondary' if active_sess else 'btn-primary' }}" style="width: auto;">
+                                        {{ 'Retry' if attempts > 0 else 'Start' }}
+                                    </button>
+                                </form>
+                            </div>
                         </div>
                     </div>
                     {% endfor %}
@@ -98,7 +103,7 @@
                 {% else %}
                 <div class="panel">
                     <div class="panel-body empty-state">
-                        <p>No published case scenarios are currently available. Please check back once your instructor publishes a scenario.</p>
+                        <p>No published scenarios available.</p>
                     </div>
                 </div>
                 {% endif %}
@@ -107,16 +112,14 @@
     </div>
 </div>
 
-<!-- Custom Abandon Session Modal -->
 <div id="abandonModal" class="modal-backdrop" style="display: none;">
     <div class="modal-card">
         <div class="modal-header">
-            <h3 class="modal-title">End Active Simulation</h3>
+            <h3 class="modal-title">End Session</h3>
             <button type="button" class="modal-close-btn" onclick="closeAbandonModal()">&times;</button>
         </div>
         <div class="modal-body">
-            <p>Are you sure you want to end your active session for <strong id="abandonScenarioTitle"></strong>?</p>
-            <p class="modal-warning-text">Ended sessions move to Performance History without completing the final milestone evaluation.</p>
+            <p>End session for <strong id="abandonScenarioTitle"></strong>?</p>
         </div>
         <div class="modal-footer">
             <button type="button" class="btn btn-secondary" onclick="closeAbandonModal()">Cancel</button>
