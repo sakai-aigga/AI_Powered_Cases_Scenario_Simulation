@@ -34,6 +34,18 @@
                         <button type="button" class="btn-action btn-danger" onclick="openEndSessionModal()">End</button>
                     </div>
                 </div>
+                {% if sim_session.scenario.description %}
+                {% set full_brief = sim_session.scenario.description %}
+                <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid #e2e8f0; font-size: 13.5px; color: #475569; line-height: 1.5;">
+                    {% if full_brief|length > 180 %}
+                    <span id="briefShort">{{ full_brief | truncate(180, False, '...') }}</span>
+                    <span id="briefFull" style="display: none;">{{ full_brief }}</span>
+                    <button type="button" id="toggleBriefBtn" class="btn-link" onclick="toggleScenarioBrief()" style="font-size: 13px; margin-left: 6px; padding: 0; background: none; border: none; cursor: pointer;">Show more</button>
+                    {% else %}
+                    <span>{{ full_brief }}</span>
+                    {% endif %}
+                </div>
+                {% endif %}
             </section>
 
             <div id="chatErrorBanner" class="alert alert-error" style="display: none;"></div>
@@ -51,7 +63,7 @@
                     {% for msg in messages %}
                     <div class="msg-row {{ 'msg-student' if msg.sender == 'student' else 'msg-persona' }}">
                         <div class="msg-bubble">
-                            <div class="msg-meta">{{ 'You' if msg.sender == 'student' else 'Persona' }}</div>
+                            <div class="msg-meta">{{ 'You' if msg.sender == 'student' else msg_labels.get(msg.state_id|string, persona_label) }}</div>
                             <div class="msg-text">{{ msg.content }}</div>
                         </div>
                     </div>
@@ -87,6 +99,24 @@
 
 <script>
     const SEND_URL = "{{ url_for('student.send_message', session_id=sim_session.session_id) }}";
+    let currentPersonaLabel = {{ persona_label|tojson }};
+
+    function toggleScenarioBrief() {
+        const shortEl = document.getElementById('briefShort');
+        const fullEl = document.getElementById('briefFull');
+        const btn = document.getElementById('toggleBriefBtn');
+        if (!shortEl || !fullEl || !btn) return;
+        const expanded = fullEl.style.display !== 'none';
+        if (expanded) {
+            fullEl.style.display = 'none';
+            shortEl.style.display = 'inline';
+            btn.textContent = 'Show more';
+        } else {
+            shortEl.style.display = 'none';
+            fullEl.style.display = 'inline';
+            btn.textContent = 'Show less';
+        }
+    }
 
     function scrollChatToBottom() {
         const container = document.getElementById('simChatMessages');
@@ -200,8 +230,11 @@
                     if (data.state_name) {
                         document.getElementById('currentMilestoneName').textContent = data.state_name;
                     }
+                    if (data.persona_label) {
+                        currentPersonaLabel = data.persona_label;
+                    }
                     if (data.persona_reply) {
-                        appendMessageBubble('Persona', data.persona_reply, false, true);
+                        appendMessageBubble(currentPersonaLabel, data.persona_reply, false, true);
                     }
 
                     if (data.needs_clarification && data.clarification_message) {
