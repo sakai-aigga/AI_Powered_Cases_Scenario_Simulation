@@ -2,6 +2,7 @@
 
 import json
 import os
+import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from functools import wraps
@@ -18,6 +19,7 @@ from flask import (
 )
 from app.models import (
     db,
+    Batch,
     ChatMessage,
     RubricCriterion,
     Scenario,
@@ -30,6 +32,7 @@ from app.models import (
     TeacherReview,
     Transition,
     User,
+    get_teacher_batch_names,
 )
 from app.services.file_parser import extract_text_from_file
 from app.services.chat_service import suggest_scenario_structure
@@ -49,6 +52,30 @@ def teacher_required(f):
     return decorated
 
 
+def _teacher_available_batches(user_id, role):
+    """Returns batches the teacher teaches, or all batches if admin/unassigned."""
+    if role == "admin":
+        return [b.name for b in Batch.query.order_by(Batch.name.asc()).all()]
+    user = db.session.get(User, user_id) if user_id else None
+    assigned = get_teacher_batch_names(user_id, user.batch if user else None) if user_id else []
+    if assigned:
+        return assigned
+    return [b.name for b in Batch.query.order_by(Batch.name.asc()).all()]
+
+
+def _parse_due_date(raw_val):
+    """Parses an HTML datetime-local or date string into a naive UTC datetime, or None."""
+    text = (raw_val or "").strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    return None
+
+
 def _serialize_scenario_draft(scenario: Scenario) -> dict:
     """Converts an existing Scenario ORM object into the studio's editable JSON structure."""
     state_id_to_name = {s.state_id: s.name for s in scenario.states}
@@ -59,6 +86,8 @@ def _serialize_scenario_draft(scenario: Scenario) -> dict:
         "title": scenario.title,
         "description": scenario.description,
         "status": scenario.status,
+        "target_batch": scenario.target_batch or "",
+        "due_date": scenario.due_date.strftime("%Y-%m-%dT%H:%M") if scenario.due_date else "",
         "variables": [
             {
                 "var_name": v.var_name,
@@ -115,11 +144,14 @@ def create_simulation():
     initial_prompt = request.args.get("prompt", "").strip()
     existing_draft = None
 
+    user_id = session.get("user", {}).get("user_id")
+    role = session.get("user", {}).get("role")
+    available_batches = _teacher_available_batches(user_id, role)
+
     if scenario_id:
         scenario = db.session.get(Scenario, scenario_id)
-        user_id = session.get("user", {}).get("user_id")
         if not scenario or (
-            str(scenario.teacher_id) != str(user_id) and session.get("user", {}).get("role") != "admin"
+            str(scenario.teacher_id) != str(user_id) and role != "admin"
         ):
             flash("Scenario not found or access denied.", "error")
             return redirect(url_for("teacher.scenarios"))
@@ -130,6 +162,7 @@ def create_simulation():
         user=session.get("user"),
         existing_draft=existing_draft,
         initial_prompt=initial_prompt,
+        available_batches=available_batches,
     )
 
 
@@ -233,7 +266,8 @@ def api_suggest_scenario():
         return jsonify({"error": "Please enter both a Case Title and Case Brief before generating suggestions."}), 400
 
     try:
-        result = suggest_scenario_structure(title, description, material_text)
+        teacher_id = session.get("user", {}).get("user_id")
+        result = suggest_scenario_structure(title, description, material_text, user_id=teacher_id)
         return jsonify(result)
     except Exception as exc:
         return jsonify({"error": f"Could not generate suggestions: {exc}"}), 502
@@ -252,6 +286,8 @@ def save_scenario():
     status = (payload.get("status") or "draft").strip().lower()
     if status not in ("draft", "published", "archived"):
         status = "draft"
+    target_batch = (payload.get("target_batch") or "").strip()[:80] or None
+    due_date = _parse_due_date(payload.get("due_date"))
 
     variables = payload.get("variables") or []
     states = payload.get("states") or []
@@ -296,69 +332,128 @@ def save_scenario():
 
     teacher_id = session.get("user", {}).get("user_id")
     is_admin = session.get("user", {}).get("role") == "admin"
+    try:
+        scenario_uuid = uuid.UUID(str(scenario_id)) if scenario_id else None
+    except (ValueError, TypeError):
+        scenario_uuid = None
+    try:
+        teacher_uuid = uuid.UUID(str(teacher_id)) if teacher_id else None
+    except (ValueError, TypeError):
+        teacher_uuid = teacher_id
 
     try:
         scenario = None
-        if scenario_id:
-            scenario = db.session.get(Scenario, scenario_id)
+        existing_vars = {}
+        existing_states = {}
+        existing_criteria = {}
+        if scenario_uuid:
+            scenario = db.session.get(Scenario, scenario_uuid)
             if not scenario or (str(scenario.teacher_id) != str(teacher_id) and not is_admin):
                 return jsonify({"error": "Scenario not found or access denied."}), 404
-            # Clear previous child definitions cleanly before rewriting teacher-reviewed structure
-            scenario.initial_state_id = None
-            db.session.flush()
-            RubricCriterion.query.filter_by(scenario_id=scenario.scenario_id).delete()
-            Transition.query.filter_by(scenario_id=scenario.scenario_id).delete()
-            State.query.filter_by(scenario_id=scenario.scenario_id).delete()
-            ScenarioVariable.query.filter_by(scenario_id=scenario.scenario_id).delete()
             scenario.title = title[:255]
             scenario.description = description
             scenario.status = status
+            scenario.target_batch = target_batch
+            if "due_date" in payload:
+                scenario.due_date = due_date
+
+            # Index existing child rows so updates preserve primary keys referenced by student sessions
+            existing_vars = {
+                v.var_name.strip().lower(): v
+                for v in ScenarioVariable.query.filter_by(scenario_id=scenario.scenario_id).all()
+            }
+            existing_states = {
+                s.name.strip().lower(): s
+                for s in State.query.filter_by(scenario_id=scenario.scenario_id).all()
+            }
+            existing_criteria = {
+                c.name.strip().lower(): c
+                for c in RubricCriterion.query.filter_by(scenario_id=scenario.scenario_id).all()
+            }
+            # Transitions are not referenced by student sessions and can be safely rebuilt
+            Transition.query.filter_by(scenario_id=scenario.scenario_id).delete()
         else:
             scenario = Scenario(
-                teacher_id=teacher_id,
+                teacher_id=teacher_uuid,
                 title=title[:255],
                 description=description,
                 status=status,
+                target_batch=target_batch,
+                due_date=due_date,
             )
             db.session.add(scenario)
             db.session.flush()
 
-        # Insert Variables
+        # Upsert Variables
         var_map = {}
+        kept_var_ids = set()
         for v in variables:
             v_name = (v.get("var_name") or "").strip()[:50]
             if not v_name:
                 continue
-            sv = ScenarioVariable(
-                scenario_id=scenario.scenario_id,
-                var_name=v_name,
-                default_value=Decimal(str(float(v.get("default_value", 50)))),
-                min_value=Decimal(str(float(v.get("min_value", 0)))),
-                max_value=Decimal(str(float(v.get("max_value", 100)))),
-            )
-            db.session.add(sv)
+            v_key = v_name.lower()
+            default_v = Decimal(str(float(v.get("default_value", 50))))
+            min_v = Decimal(str(float(v.get("min_value", 0))))
+            max_v = Decimal(str(float(v.get("max_value", 100))))
+            sv = existing_vars.get(v_key)
+            if sv:
+                sv.var_name = v_name
+                sv.default_value = default_v
+                sv.min_value = min_v
+                sv.max_value = max_v
+            else:
+                sv = ScenarioVariable(
+                    scenario_id=scenario.scenario_id,
+                    var_name=v_name,
+                    default_value=default_v,
+                    min_value=min_v,
+                    max_value=max_v,
+                )
+                db.session.add(sv)
             db.session.flush()
+            kept_var_ids.add(sv.variable_id)
             var_map[v_name] = sv
 
-        # Insert States
+        # Upsert States
         state_map = {}
+        kept_state_ids = set()
+        new_initial_state_id = None
         for idx, s in enumerate(states):
             s_name = (s.get("name") or "").strip()[:100]
+            if not s_name:
+                continue
+            s_key = s_name.lower()
             s_type = s.get("state_type", "intermediate")
             if s_type not in ("initial", "intermediate", "terminal"):
                 s_type = "intermediate"
-            st = State(
-                scenario_id=scenario.scenario_id,
-                name=s_name,
-                state_type=s_type,
-                persona_prompt=(s.get("persona_prompt") or "Respond in character.").strip(),
-                order_index=int(s.get("order_index", idx)),
-            )
-            db.session.add(st)
+            s_prompt = (s.get("persona_prompt") or "Respond in character.").strip()
+            s_order = int(s.get("order_index", idx))
+            st = existing_states.get(s_key)
+            if st:
+                st.name = s_name
+                st.state_type = s_type
+                st.persona_prompt = s_prompt
+                st.order_index = s_order
+            else:
+                st = State(
+                    scenario_id=scenario.scenario_id,
+                    name=s_name,
+                    state_type=s_type,
+                    persona_prompt=s_prompt,
+                    order_index=s_order,
+                )
+                db.session.add(st)
             db.session.flush()
+            kept_state_ids.add(st.state_id)
             state_map[s_name] = st
             if s_type == "initial":
-                scenario.initial_state_id = st.state_id
+                new_initial_state_id = st.state_id
+
+        if new_initial_state_id is not None:
+            scenario.initial_state_id = new_initial_state_id
+        elif state_map:
+            scenario.initial_state_id = next(iter(state_map.values())).state_id
+        db.session.flush()
 
         # Insert Transitions
         for t in transitions:
@@ -383,8 +478,10 @@ def save_scenario():
                 )
             )
 
-        # Insert Rubric Criteria
+        # Upsert Rubric Criteria
+        kept_crit_ids = set()
         for c in rubric_criteria:
+            c_name = (c.get("name") or "").strip()[:100]
             linked_var = var_map.get((c.get("var_name") or "").strip())
             if not linked_var:
                 db.session.rollback()
@@ -392,15 +489,76 @@ def save_scenario():
             c_type = c.get("criteria_type", "benefit")
             if c_type not in ("benefit", "cost"):
                 c_type = "benefit"
-            db.session.add(
-                RubricCriterion(
+            c_weight = Decimal(f"{float(c.get('weight', 0)):.3f}")
+            rc = existing_criteria.get(c_name.lower())
+            if rc:
+                rc.name = c_name
+                rc.weight = c_weight
+                rc.variable_id = linked_var.variable_id
+                rc.criteria_type = c_type
+            else:
+                rc = RubricCriterion(
                     scenario_id=scenario.scenario_id,
-                    name=(c.get("name") or "").strip()[:100],
-                    weight=Decimal(f"{float(c.get('weight', 0)):.3f}"),
+                    name=c_name,
+                    weight=c_weight,
                     variable_id=linked_var.variable_id,
                     criteria_type=c_type,
                 )
-            )
+                db.session.add(rc)
+            db.session.flush()
+            kept_crit_ids.add(rc.criterion_id)
+
+        # Safely remove only obsolete child rows that are NOT referenced by existing student records
+        if scenario_id:
+            used_crit_ids = {
+                row[0]
+                for row in db.session.query(SessionCriterionScore.criterion_id)
+                .filter(SessionCriterionScore.criterion_id.in_(
+                    [c.criterion_id for c in existing_criteria.values() if c.criterion_id not in kept_crit_ids]
+                ))
+                .all()
+            } if any(c.criterion_id not in kept_crit_ids for c in existing_criteria.values()) else set()
+            for rc in existing_criteria.values():
+                if rc.criterion_id not in kept_crit_ids and rc.criterion_id not in used_crit_ids:
+                    db.session.delete(rc)
+
+            removed_state_ids = [
+                s.state_id for s in existing_states.values() if s.state_id not in kept_state_ids
+            ]
+            if removed_state_ids:
+                used_state_ids = {
+                    row[0]
+                    for row in db.session.query(SimulationSession.current_state_id)
+                    .filter(SimulationSession.current_state_id.in_(removed_state_ids))
+                    .all()
+                } | {
+                    row[0]
+                    for row in db.session.query(ChatMessage.state_id)
+                    .filter(ChatMessage.state_id.in_(removed_state_ids))
+                    .all()
+                }
+                for st in existing_states.values():
+                    if st.state_id not in kept_state_ids and st.state_id not in used_state_ids:
+                        db.session.delete(st)
+
+            removed_var_ids = [
+                v.variable_id for v in existing_vars.values() if v.variable_id not in kept_var_ids
+            ]
+            if removed_var_ids:
+                used_var_ids = {
+                    row[0]
+                    for row in db.session.query(SessionVariable.variable_id)
+                    .filter(SessionVariable.variable_id.in_(removed_var_ids))
+                    .all()
+                } | {
+                    row[0]
+                    for row in db.session.query(RubricCriterion.variable_id)
+                    .filter(RubricCriterion.variable_id.in_(removed_var_ids))
+                    .all()
+                }
+                for sv in existing_vars.values():
+                    if sv.variable_id not in kept_var_ids and sv.variable_id not in used_var_ids:
+                        db.session.delete(sv)
 
         # Attach Uploaded Case Material if not already persisted in scenario_materials
         if material_info and material_info.get("file_name") and not material_info.get("material_id"):
@@ -428,7 +586,12 @@ def save_scenario():
 @teacher_required
 def scenarios():
     """Lists all case scenarios authored by the teacher."""
-    teacher_id = session.get("user", {}).get("user_id")
+    db.session.expire_all()
+    raw_teacher_id = session.get("user", {}).get("user_id")
+    try:
+        teacher_id = uuid.UUID(str(raw_teacher_id)) if raw_teacher_id else None
+    except (ValueError, TypeError):
+        teacher_id = raw_teacher_id
     is_admin = session.get("user", {}).get("role") == "admin"
 
     query = Scenario.query.order_by(Scenario.created_at.desc())
@@ -436,10 +599,13 @@ def scenarios():
         query = query.filter_by(teacher_id=teacher_id)
     scenario_list = query.all()
 
+    available_batches = _teacher_available_batches(teacher_id, "admin" if is_admin else "teacher")
+
     return render_template(
         "teacher/scenarios.html",
         user=session.get("user"),
         scenarios=scenario_list,
+        available_batches=available_batches,
     )
 
 
@@ -463,9 +629,38 @@ def toggle_scenario_status(scenario_id):
         flash("Cannot publish a scenario without configured states and rubric criteria.", "error")
         return redirect(url_for("teacher.scenarios"))
 
+    if new_status == "published" and "target_batch" in request.form:
+        tb = (request.form.get("target_batch") or "").strip()[:80]
+        scenario.target_batch = tb or None
+
+    if new_status == "published" and "due_date" in request.form:
+        scenario.due_date = _parse_due_date(request.form.get("due_date"))
+
     scenario.status = new_status
     db.session.commit()
-    flash(f"Scenario '{scenario.title}' status updated to {new_status.capitalize()}.", "success")
+    batch_note = f" (Batch: {scenario.target_batch})" if new_status == "published" and scenario.target_batch else ""
+    flash(f"Scenario '{scenario.title}' status updated to {new_status.capitalize()}{batch_note}.", "success")
+    return redirect(url_for("teacher.scenarios"))
+
+
+@teacher_bp.route("/scenarios/<uuid:scenario_id>/due-date", methods=["POST"])
+@teacher_required
+def update_scenario_due_date(scenario_id):
+    """Updates or clears the due date for an existing scenario."""
+    scenario = db.session.get(Scenario, scenario_id)
+    teacher_id = session.get("user", {}).get("user_id")
+    is_admin = session.get("user", {}).get("role") == "admin"
+
+    if not scenario or (str(scenario.teacher_id) != str(teacher_id) and not is_admin):
+        flash("Scenario not found.", "error")
+        return redirect(url_for("teacher.scenarios"))
+
+    scenario.due_date = _parse_due_date(request.form.get("due_date"))
+    db.session.commit()
+    if scenario.due_date:
+        flash(f"Updated due date for '{scenario.title}' to {scenario.due_date.strftime('%Y-%m-%d %H:%M')}.", "success")
+    else:
+        flash(f"Cleared due date for '{scenario.title}'.", "info")
     return redirect(url_for("teacher.scenarios"))
 
 
@@ -500,18 +695,50 @@ def delete_scenario(scenario_id):
     return redirect(url_for("teacher.scenarios"))
 
 
+def _normalize_dt(dt):
+    """Normalizes a datetime to naive UTC for safe comparison and formatting."""
+    if not dt:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _session_last_edited(sim_session: SimulationSession):
+    """Returns the latest timestamp across session start/completion, chat messages, and reviews."""
+    candidates = [
+        _normalize_dt(sim_session.started_at),
+        _normalize_dt(sim_session.completed_at),
+    ]
+    if sim_session.messages:
+        candidates.append(_normalize_dt(sim_session.messages[-1].timestamp))
+    if sim_session.reviews:
+        candidates.append(_normalize_dt(sim_session.reviews[0].reviewed_at))
+    valid = [c for c in candidates if c is not None]
+    return max(valid) if valid else None
+
+
 @teacher_bp.route("/submissions")
 @teacher_required
 def submissions():
-    """Lists student simulation attempts grouped student-wise and filterable by assigned batch."""
-    teacher_id = session.get("user", {}).get("user_id")
+    """Lists student simulation submissions with one row per student per scenario."""
+    db.session.expire_all()
+    raw_teacher_id = session.get("user", {}).get("user_id")
+    try:
+        teacher_id = uuid.UUID(str(raw_teacher_id)) if raw_teacher_id else None
+    except (ValueError, TypeError):
+        teacher_id = raw_teacher_id
     is_admin = session.get("user", {}).get("role") == "admin"
     teacher_user = db.session.get(User, teacher_id) if teacher_id else None
-    teacher_batch = teacher_user.batch if teacher_user else None
+    teacher_batches = (
+        get_teacher_batch_names(teacher_id, teacher_user.batch if teacher_user else None)
+        if teacher_id and not is_admin else []
+    )
+    teacher_batch = teacher_batches[0] if teacher_batches else None
 
     requested_batch = request.args.get("batch")
     if requested_batch is None:
-        selected_batch = teacher_batch if teacher_batch else "all"
+        selected_batch = "all"
     else:
         selected_batch = requested_batch.strip() or "all"
 
@@ -520,8 +747,8 @@ def submissions():
         .join(User, SimulationSession.student_id == User.user_id)
     )
     if not is_admin:
-        if teacher_batch:
-            query = query.filter(db.or_(Scenario.teacher_id == teacher_id, User.batch == teacher_batch))
+        if teacher_batches:
+            query = query.filter(db.or_(Scenario.teacher_id == teacher_id, User.batch.in_(teacher_batches)))
         else:
             query = query.filter(Scenario.teacher_id == teacher_id)
 
@@ -530,47 +757,62 @@ def submissions():
 
     sessions = query.order_by(SimulationSession.started_at.asc()).all()
 
-    # Compute chronological attempt numbers per (student, scenario) and group student-wise
-    per_pair_count = {}
+    # Consolidate sessions into a single row per (scenario, student)
     grouped = {}
     for s in sessions:
-        pair_key = (s.student_id, s.scenario_id)
-        per_pair_count[pair_key] = per_pair_count.get(pair_key, 0) + 1
-        attempt_num = per_pair_count[pair_key]
-
-        stu = s.student
-        stu_key = str(s.student_id)
-        if stu_key not in grouped:
-            grouped[stu_key] = {
-                "student": stu,
-                "attempts": [],
+        sc = s.scenario
+        sc_key = str(s.scenario_id)
+        st_key = str(s.student_id)
+        if sc_key not in grouped:
+            grouped[sc_key] = {
+                "scenario": sc,
+                "students": {},
             }
-        grouped[stu_key]["attempts"].append({
-            "session": s,
-            "attempt_num": attempt_num,
+
+        s_last_edited = _session_last_edited(s)
+        entry = grouped[sc_key]["students"].get(st_key)
+        if entry is None:
+            grouped[sc_key]["students"][st_key] = {
+                "session": s,
+                "attempt_num": 1,
+                "last_edited": s_last_edited,
+            }
+        else:
+            entry["attempt_num"] += 1
+            if s_last_edited and (not entry["last_edited"] or s_last_edited >= entry["last_edited"]):
+                entry["session"] = s
+                entry["last_edited"] = s_last_edited
+
+    # Show most recently edited student rows first inside each case group, and sort cases by title
+    scenario_groups = []
+    for g in grouped.values():
+        attempts = sorted(
+            g["students"].values(),
+            key=lambda item: item["last_edited"] or datetime.min,
+            reverse=True,
+        )
+        scenario_groups.append({
+            "scenario": g["scenario"],
+            "attempts": attempts,
         })
-
-    # Show most recent attempts first inside each student group, and sort students by name
-    student_groups = sorted(
-        grouped.values(),
-        key=lambda g: (g["student"].full_name or "").lower() if g["student"] else "",
+    scenario_groups.sort(
+        key=lambda g: (g["scenario"].title or "").lower() if g["scenario"] else "",
     )
-    for g in student_groups:
-        g["attempts"].reverse()
 
-    distinct_batches = [
+    batch_table_names = [b.name for b in Batch.query.order_by(Batch.name.asc()).all()]
+    user_batch_names = [
         row[0]
         for row in db.session.query(User.batch)
         .filter(User.batch.isnot(None), User.batch != "")
         .distinct()
-        .order_by(User.batch.asc())
         .all()
     ]
+    distinct_batches = sorted(set(batch_table_names) | set(user_batch_names) | set(teacher_batches))
 
     return render_template(
         "teacher/submissions.html",
         user=session.get("user"),
-        student_groups=student_groups,
+        scenario_groups=scenario_groups,
         teacher_batch=teacher_batch,
         selected_batch=selected_batch,
         batches=distinct_batches,
@@ -589,8 +831,12 @@ def review_submission(session_id):
     teacher_id = session.get("user", {}).get("user_id")
     is_admin = session.get("user", {}).get("role") == "admin"
     teacher_user = db.session.get(User, teacher_id) if teacher_id else None
+    teacher_batches = (
+        get_teacher_batch_names(teacher_id, teacher_user.batch if teacher_user else None)
+        if teacher_id and not is_admin else []
+    )
     same_batch = bool(
-        teacher_user and teacher_user.batch and sim_session.student and sim_session.student.batch == teacher_user.batch
+        teacher_batches and sim_session.student and sim_session.student.batch in teacher_batches
     )
     if str(sim_session.scenario.teacher_id) != str(teacher_id) and not same_batch and not is_admin:
         flash("You can only review sessions for your scenarios or your assigned batch.", "error")
