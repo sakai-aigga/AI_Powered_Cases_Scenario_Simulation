@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 
 {% block head %}
-<title>Manage Case Scenarios</title>
+<title>Case Scenarios</title>
 {% endblock %}
 
 {% block body %}
@@ -24,11 +24,8 @@
         {% include 'components/nav_bar.html' %}
         <main class="main-content-flow">
             <div class="page-title-row" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
-                <div>
-                    <h1>Case Scenarios</h1>
-                    <p class="text-muted">Manage authored roleplay scenarios, publish drafts to students, or adjust FSM configurations.</p>
-                </div>
-                <a href="{{ url_for('teacher.create_simulation') }}" class="btn btn-primary" style="width: auto; margin-top: 0;">+ Create Simulation</a>
+                <h1>Case Scenarios</h1>
+                <a href="{{ url_for('teacher.create_simulation') }}" class="btn btn-primary" style="width: auto; margin-top: 0;">+ Create</a>
             </div>
 
             {% with messages = get_flashed_messages(with_categories=true) %}
@@ -49,8 +46,8 @@
                             <tr>
                                 <th>Title</th>
                                 <th>Status</th>
-                                <th>FSM States</th>
-                                <th>Rubric Criteria</th>
+                                <th>Assigned To</th>
+                                <th>Due Date</th>
                                 <th>Created</th>
                                 <th>Actions</th>
                             </tr>
@@ -58,28 +55,46 @@
                         <tbody>
                             {% for sc in scenarios %}
                             <tr>
+                                <td><strong>{{ sc.title }}</strong></td>
+                                <td><span class="status-badge badge-{{ sc.status }}">{{ sc.status|capitalize }}</span></td>
                                 <td>
-                                    <strong>{{ sc.title }}</strong>
-                                    <div class="text-muted" style="font-size: 12.5px; margin-top: 2px;">{{ sc.description[:95] }}{% if sc.description|length > 95 %}...{% endif %}</div>
+                                    {% if sc.target_batch %}
+                                    <span class="status-indicator status-active" style="font-size: 11px;">{{ sc.target_batch }}</span>
+                                    {% else %}
+                                    <span class="text-muted" style="font-size: 12px;">All Batches</span>
+                                    {% endif %}
                                 </td>
-                                <td>
-                                    <span class="status-badge badge-{{ sc.status }}">{{ sc.status|capitalize }}</span>
+                                <td style="white-space: nowrap;">
+                                    <div style="display: flex; align-items: center; gap: 6px;">
+                                        {% if sc.due_date %}
+                                        <span>{{ sc.due_date.strftime('%Y-%m-%d %H:%M') }}</span>
+                                        {% else %}
+                                        <span class="text-muted" style="font-size: 12px;">No due date</span>
+                                        {% endif %}
+                                        <button type="button" class="btn-action" style="padding: 2px 7px; font-size: 11px;"
+                                            data-scenario-id="{{ sc.scenario_id }}"
+                                            data-scenario-title="{{ sc.title|escape }}"
+                                            data-due-date="{{ sc.due_date.strftime('%Y-%m-%dT%H:%M') if sc.due_date else '' }}"
+                                            onclick="openDueDateModal(this)">Edit</button>
+                                    </div>
                                 </td>
-                                <td>{{ sc.states|length }} states</td>
-                                <td>{{ sc.rubric_criteria|length }} criteria</td>
                                 <td>{{ sc.created_at.strftime('%Y-%m-%d') if sc.created_at else '-' }}</td>
                                 <td>
                                     <div class="actions-cell">
                                         <a href="{{ url_for('teacher.create_simulation', scenario_id=sc.scenario_id) }}" class="btn-action">Edit</a>
+                                        {% if sc.status == 'published' %}
                                         <form action="{{ url_for('teacher.toggle_scenario_status', scenario_id=sc.scenario_id) }}" method="POST" style="display: inline;">
-                                            {% if sc.status == 'published' %}
                                             <input type="hidden" name="status" value="archived">
                                             <button type="submit" class="btn-action btn-warn">Archive</button>
-                                            {% else %}
-                                            <input type="hidden" name="status" value="published">
-                                            <button type="submit" class="btn-action btn-activate">Publish</button>
-                                            {% endif %}
                                         </form>
+                                        {% else %}
+                                        <button type="button" class="btn-action btn-activate"
+                                            data-scenario-id="{{ sc.scenario_id }}"
+                                            data-scenario-title="{{ sc.title|escape }}"
+                                            data-target-batch="{{ sc.target_batch or '' }}"
+                                            data-due-date="{{ sc.due_date.strftime('%Y-%m-%dT%H:%M') if sc.due_date else '' }}"
+                                            onclick="openPublishModal(this)">Publish</button>
+                                        {% endif %}
                                         <button type="button" class="btn-action btn-danger" onclick="openScenarioDeleteModal('{{ sc.scenario_id }}', '{{ sc.title|escape }}')">Delete</button>
                                     </div>
                                 </td>
@@ -89,8 +104,8 @@
                     </table>
                     {% else %}
                     <div class="empty-state">
-                        <p>No case scenarios created yet.</p>
-                        <a href="{{ url_for('teacher.create_simulation') }}" class="btn btn-primary" style="width: auto; margin-top: 12px;">Create Your First Simulation</a>
+                        <p>No scenarios yet.</p>
+                        <a href="{{ url_for('teacher.create_simulation') }}" class="btn btn-primary" style="width: auto; margin-top: 12px;">Create Simulation</a>
                     </div>
                     {% endif %}
                 </div>
@@ -99,16 +114,68 @@
     </div>
 </div>
 
-<!-- Custom Scenario Delete Modal -->
+<div id="publishScenarioModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3 class="modal-title">Publish Scenario</h3>
+            <button type="button" class="modal-close-btn" onclick="closePublishModal()">&times;</button>
+        </div>
+        <form id="publishScenarioForm" method="POST" action="">
+            <input type="hidden" name="status" value="published">
+            <div class="modal-body">
+                <p style="margin-bottom: 12px;">Assign <strong id="pubScenarioTitle"></strong> to a student batch:</p>
+                <div class="form-group">
+                    <label for="pubTargetBatch">Assigned To</label>
+                    <select id="pubTargetBatch" name="target_batch" class="form-control">
+                        <option value="">All Batches</option>
+                        {% for b in available_batches %}
+                        <option value="{{ b }}">{{ b }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-group" style="margin-top: 12px;">
+                    <label for="pubDueDate">Due Date (optional)</label>
+                    <input type="datetime-local" id="pubDueDate" name="due_date" class="form-control">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" onclick="closePublishModal()">Cancel</button>
+                <button type="submit" class="btn btn-primary" style="width: auto; margin-top: 0;">Publish</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div id="dueDateModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3 class="modal-title">Edit Due Date</h3>
+            <button type="button" class="modal-close-btn" onclick="closeDueDateModal()">&times;</button>
+        </div>
+        <form id="dueDateForm" method="POST" action="">
+            <div class="modal-body">
+                <p style="margin-bottom: 12px;">Set or clear the due date for <strong id="dueDateScenarioTitle"></strong>:</p>
+                <div class="form-group">
+                    <label for="editDueDateInput">Due Date</label>
+                    <input type="datetime-local" id="editDueDateInput" name="due_date" class="form-control">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" onclick="closeDueDateModal()">Cancel</button>
+                <button type="submit" class="btn btn-primary" style="width: auto; margin-top: 0;">Save</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <div id="deleteScenarioModal" class="modal-backdrop" style="display: none;">
     <div class="modal-card">
         <div class="modal-header">
-            <h3 class="modal-title">Delete Case Scenario</h3>
+            <h3 class="modal-title">Delete Scenario</h3>
             <button type="button" class="modal-close-btn" onclick="closeScenarioDeleteModal()">&times;</button>
         </div>
         <div class="modal-body">
-            <p>Are you sure you want to delete <strong id="delScenarioTitle"></strong>?</p>
-            <p class="modal-warning-text">If students have existing sessions, the scenario will be archived automatically to protect grading records.</p>
+            <p>Delete <strong id="delScenarioTitle"></strong>?</p>
         </div>
         <div class="modal-footer">
             <button type="button" class="btn btn-secondary" onclick="closeScenarioDeleteModal()">Cancel</button>
@@ -120,6 +187,36 @@
 </div>
 
 <script>
+    function openPublishModal(btn) {
+        const id = btn.dataset.scenarioId;
+        const title = btn.dataset.scenarioTitle;
+        const currentBatch = btn.dataset.targetBatch || '';
+        const currentDue = btn.dataset.dueDate || '';
+        document.getElementById('pubScenarioTitle').textContent = title;
+        document.getElementById('publishScenarioForm').action = '/teacher/scenarios/' + id + '/status';
+        const sel = document.getElementById('pubTargetBatch');
+        sel.value = currentBatch;
+        if (!sel.value && sel.options.length > 1 && !currentBatch) {
+            sel.selectedIndex = 1;
+        }
+        document.getElementById('pubDueDate').value = currentDue;
+        document.getElementById('publishScenarioModal').style.display = 'flex';
+    }
+    function closePublishModal() {
+        document.getElementById('publishScenarioModal').style.display = 'none';
+    }
+    function openDueDateModal(btn) {
+        const id = btn.dataset.scenarioId;
+        const title = btn.dataset.scenarioTitle;
+        const currentDue = btn.dataset.dueDate || '';
+        document.getElementById('dueDateScenarioTitle').textContent = title;
+        document.getElementById('dueDateForm').action = '/teacher/scenarios/' + id + '/due-date';
+        document.getElementById('editDueDateInput').value = currentDue;
+        document.getElementById('dueDateModal').style.display = 'flex';
+    }
+    function closeDueDateModal() {
+        document.getElementById('dueDateModal').style.display = 'none';
+    }
     function openScenarioDeleteModal(id, title) {
         document.getElementById('delScenarioTitle').textContent = title;
         document.getElementById('deleteScenarioForm').action = '/teacher/scenarios/' + id + '/delete';
@@ -128,5 +225,13 @@
     function closeScenarioDeleteModal() {
         document.getElementById('deleteScenarioModal').style.display = 'none';
     }
+    window.addEventListener('click', function (event) {
+        const pubModal = document.getElementById('publishScenarioModal');
+        const dueModal = document.getElementById('dueDateModal');
+        const delModal = document.getElementById('deleteScenarioModal');
+        if (event.target === pubModal) closePublishModal();
+        if (event.target === dueModal) closeDueDateModal();
+        if (event.target === delModal) closeScenarioDeleteModal();
+    });
 </script>
 {% endblock %}
