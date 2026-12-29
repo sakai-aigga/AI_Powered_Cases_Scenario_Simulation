@@ -5,8 +5,9 @@
 import json
 import re
 import time
+import uuid
 import requests
-from app.models import LLMConfiguration, LLMProvider
+from app.models import db, LLMConfiguration, LLMProvider, LLMTokenUsage
 
 # Safe character budget for a 4,096-token (4.1K) context window (~4 chars/token)
 # Reserves ~2,000 tokens for prompt + history and ~1,024 tokens for completion.
@@ -34,6 +35,7 @@ def build_bounded_chat_messages(
     """Builds a context-bounded OpenAI-format message list safe for a 4.1K token window."""
     system_parts = [
         f"You are roleplaying as a character in the case study '{scenario_title}'.",
+        "The user is acting as a consultant advising you. Stay in your assigned role from the scenario.",
     ]
     if scenario_description:
         system_parts.append(f"Case Overview: {scenario_description[:500]}")
@@ -41,7 +43,13 @@ def build_bounded_chat_messages(
         system_parts.append(f"Current Stage: {state_name}")
     if persona_prompt:
         system_parts.append(f"Persona Instructions: {persona_prompt[:800]}")
-    system_parts.append("Stay strictly in character and reply concisely in 2 to 4 sentences.")
+    system_parts.append(
+        "Stay strictly in character. Reply like a real person in 1 to 3 short, natural sentences "
+        "using simple, clear English that is easy for a Nepali audience to understand. "
+        "Keep the tone warm, respectful, and relatable to Nepal's community and workplace realities "
+        "(avoid heavy idioms or Western-only jargon). Do not list out options, choices, or intents—"
+        "just react naturally to what the consultant said. Do not recite scores, numbers, or statistics."
+    )
 
     system_content = "\n".join(system_parts)
     messages = [{"role": "system", "content": system_content}]
@@ -63,7 +71,53 @@ def build_bounded_chat_messages(
     return messages
 
 
-def call_llama_cpp(endpoint: str, model: str, messages: list, temperature: float, max_tokens: int):
+def _to_uuid(val):
+    if val is None or isinstance(val, uuid.UUID):
+        return val
+    try:
+        return uuid.UUID(str(val))
+    except (ValueError, TypeError):
+        return None
+
+
+def record_token_usage(
+    provider: str,
+    model: str,
+    operation: str = "chat_reply",
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    total_tokens: int = 0,
+    latency_ms: int = 0,
+    status: str = "success",
+    error_message: str = None,
+    session_id=None,
+    user_id=None,
+):
+    """Persists an LLM API token usage record without breaking the caller on DB errors."""
+    try:
+        entry = LLMTokenUsage(
+            provider=(provider or "unknown")[:50],
+            model=(model or "unknown")[:100],
+            operation=(operation or "chat_reply")[:50],
+            prompt_tokens=max(0, int(prompt_tokens or 0)),
+            completion_tokens=max(0, int(completion_tokens or 0)),
+            total_tokens=max(0, int(total_tokens or 0)),
+            latency_ms=max(0, int(latency_ms or 0)),
+            status=(status or "success")[:20],
+            error_message=(error_message[:255] if error_message else None),
+            session_id=_to_uuid(session_id),
+            user_id=_to_uuid(user_id),
+        )
+        db.session.add(entry)
+        db.session.commit()
+    except Exception:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+
+
+def call_llama_cpp(endpoint: str, model: str, messages: list, temperature: float, max_tokens: int, usage_out: dict = None):
     """Calls local llama.cpp OpenAI-compatible /v1/chat/completions endpoint configured in DB."""
     if not endpoint or not model:
         raise ChatServiceError("Local llama.cpp endpoint or model is not configured in Admin LLM settings.")
@@ -95,7 +149,17 @@ def call_llama_cpp(endpoint: str, model: str, messages: list, temperature: float
     if not text:
         raise ChatServiceError("llama.cpp returned empty content.")
 
-    tokens = int(data.get("usage", {}).get("total_tokens", 0))
+    usage = data.get("usage") or {}
+    prompt_tokens = int(usage.get("prompt_tokens") or 0)
+    completion_tokens = int(usage.get("completion_tokens") or 0)
+    tokens = int(usage.get("total_tokens") or (prompt_tokens + completion_tokens))
+    if usage_out is not None:
+        usage_out.update({
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": tokens,
+            "model": model,
+        })
     return text, tokens, "llamacpp", latency_ms
 
 
@@ -106,7 +170,7 @@ def _normalize_gemini_model(model: str) -> str:
     return m
 
 
-def call_gemini(api_key: str, model: str, messages: list, temperature: float, max_tokens: int, json_mode: bool = False):
+def call_gemini(api_key: str, model: str, messages: list, temperature: float, max_tokens: int, json_mode: bool = False, usage_out: dict = None):
     system_text = "\n".join(m["content"] for m in messages if m["role"] == "system")
     contents = []
     for m in messages:
@@ -147,11 +211,21 @@ def call_gemini(api_key: str, model: str, messages: list, temperature: float, ma
         raise ChatServiceError("Gemini API returned an empty response.")
     parts = candidates[0].get("content", {}).get("parts", [])
     text = "".join(p.get("text", "") for p in parts).strip()
-    tokens = int(data.get("usageMetadata", {}).get("totalTokenCount", 0))
+    usage = data.get("usageMetadata") or {}
+    prompt_tokens = int(usage.get("promptTokenCount") or 0)
+    completion_tokens = int(usage.get("candidatesTokenCount") or 0)
+    tokens = int(usage.get("totalTokenCount") or (prompt_tokens + completion_tokens))
+    if usage_out is not None:
+        usage_out.update({
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": tokens,
+            "model": model_id,
+        })
     return text, tokens, "gemini", latency_ms
 
 
-def call_groq(api_key: str, model: str, messages: list, temperature: float, max_tokens: int):
+def call_groq(api_key: str, model: str, messages: list, temperature: float, max_tokens: int, usage_out: dict = None):
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -174,11 +248,28 @@ def call_groq(api_key: str, model: str, messages: list, temperature: float, max_
     if not choices:
         raise ChatServiceError("Groq API returned an empty response.")
     text = choices[0].get("message", {}).get("content", "").strip()
-    tokens = int(data.get("usage", {}).get("total_tokens", 0))
+    usage = data.get("usage") or {}
+    prompt_tokens = int(usage.get("prompt_tokens") or 0)
+    completion_tokens = int(usage.get("completion_tokens") or 0)
+    tokens = int(usage.get("total_tokens") or (prompt_tokens + completion_tokens))
+    if usage_out is not None:
+        usage_out.update({
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": tokens,
+            "model": model,
+        })
     return text, tokens, "groq", latency_ms
 
 
-def generate_chat_completion(messages: list, temperature_override=None, max_tokens_override=None):
+def generate_chat_completion(
+    messages: list,
+    temperature_override=None,
+    max_tokens_override=None,
+    operation: str = "chat_reply",
+    session_id=None,
+    user_id=None,
+):
     """Routes chat completion strictly using Admin LLM settings from PostgreSQL.
 
     Returns: (reply_text, tokens_used, provider_used, latency_ms, error_message)
@@ -196,6 +287,8 @@ def generate_chat_completion(messages: list, temperature_override=None, max_toke
 
     errors = []
     for provider in order:
+        model_used = ""
+        usage_out = {}
         try:
             if provider == "llamacpp":
                 row = LLMProvider.query.filter_by(provider_name="llamacpp", is_active=True).first()
@@ -203,29 +296,79 @@ def generate_chat_completion(messages: list, temperature_override=None, max_toke
                     errors.append("Local llama.cpp provider is not configured in Admin LLM settings.")
                     continue
                 endpoint = (row.config or {}).get("endpoint_url", "").strip()
-                model_id = (row.model_identifier or "").strip()
-                return (*call_llama_cpp(endpoint, model_id, messages, temp, max_tok), None)
+                model_used = (row.model_identifier or "").strip()
+                res = call_llama_cpp(endpoint, model_used, messages, temp, max_tok, usage_out=usage_out)
+                record_token_usage(
+                    provider="llamacpp",
+                    model=usage_out.get("model", model_used),
+                    operation=operation,
+                    prompt_tokens=usage_out.get("prompt_tokens", 0),
+                    completion_tokens=usage_out.get("completion_tokens", 0),
+                    total_tokens=usage_out.get("total_tokens", res[1]),
+                    latency_ms=res[3],
+                    status="success",
+                    session_id=session_id,
+                    user_id=user_id,
+                )
+                return (*res, None)
 
             if provider == "gemini":
                 key = (cfg.gemini_api_key or "").strip()
+                model_used = _normalize_gemini_model(cfg.gemini_model)
                 if not key:
                     errors.append("Gemini API key is not configured.")
                     continue
-                return (*call_gemini(key, cfg.gemini_model, messages, temp, max_tok), None)
+                res = call_gemini(key, cfg.gemini_model, messages, temp, max_tok, usage_out=usage_out)
+                record_token_usage(
+                    provider="gemini",
+                    model=usage_out.get("model", model_used),
+                    operation=operation,
+                    prompt_tokens=usage_out.get("prompt_tokens", 0),
+                    completion_tokens=usage_out.get("completion_tokens", 0),
+                    total_tokens=usage_out.get("total_tokens", res[1]),
+                    latency_ms=res[3],
+                    status="success",
+                    session_id=session_id,
+                    user_id=user_id,
+                )
+                return (*res, None)
 
             if provider == "groq":
                 key = (cfg.groq_api_key or "").strip()
+                model_used = (cfg.groq_model or "").strip()
                 if not key:
                     errors.append("Groq API key is not configured.")
                     continue
-                return (*call_groq(key, cfg.groq_model, messages, temp, max_tok), None)
+                res = call_groq(key, cfg.groq_model, messages, temp, max_tok, usage_out=usage_out)
+                record_token_usage(
+                    provider="groq",
+                    model=usage_out.get("model", model_used),
+                    operation=operation,
+                    prompt_tokens=usage_out.get("prompt_tokens", 0),
+                    completion_tokens=usage_out.get("completion_tokens", 0),
+                    total_tokens=usage_out.get("total_tokens", res[1]),
+                    latency_ms=res[3],
+                    status="success",
+                    session_id=session_id,
+                    user_id=user_id,
+                )
+                return (*res, None)
         except Exception as exc:
+            record_token_usage(
+                provider=provider,
+                model=model_used or provider,
+                operation=operation,
+                status="error",
+                error_message=str(exc),
+                session_id=session_id,
+                user_id=user_id,
+            )
             errors.append(str(exc))
 
     return None, 0, None, 0, " ".join(errors) or "No configured LLM provider succeeded."
 
 
-def suggest_scenario_structure(title: str, description: str, material_text: str = ""):
+def suggest_scenario_structure(title: str, description: str, material_text: str = "", user_id=None):
     """Uses the Admin-configured Gemini API key from PostgreSQL to suggest
     Case Factors, Story Stages, Decision Paths, and Grading Criteria from title & description.
     """
@@ -235,7 +378,8 @@ def suggest_scenario_structure(title: str, description: str, material_text: str 
 
     system_prompt = (
         "You are an educational case-study designer. Based on the instructor's case title and description "
-        "(and optional case material), suggest a clean, concise roleplay simulation structure.\n"
+        "(and optional case material), suggest a clean, concise roleplay simulation structure "
+        "written in simple, clear English that is easy for Nepali students and relatable to Nepal's community context.\n"
         "Return ONLY valid JSON with these exact 4 keys:\n"
         "1. 'variables': list of 2-3 objects {var_name (plain readable name, <=35 chars), default_value (number), min_value (number), max_value (number)}\n"
         "2. 'states': list of 3 objects {name, state_type ('initial'|'intermediate'|'terminal'), order_index (int starting at 0), persona_prompt (concise 1-2 sentence directive)}\n"
@@ -251,16 +395,42 @@ def suggest_scenario_structure(title: str, description: str, material_text: str 
     if material_text:
         user_parts.append(f"Uploaded Case Material Excerpt:\n{material_text.strip()[:5000]}")
 
-    raw_text, tokens, _, latency_ms = call_gemini(
-        api_key=cfg.gemini_api_key.strip(),
-        model=cfg.gemini_model,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": "\n\n".join(user_parts)},
-        ],
-        temperature=0.4,
-        max_tokens=4096,
-        json_mode=True,
+    usage_out = {}
+    model_used = _normalize_gemini_model(cfg.gemini_model)
+    try:
+        raw_text, tokens, _, latency_ms = call_gemini(
+            api_key=cfg.gemini_api_key.strip(),
+            model=cfg.gemini_model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": "\n\n".join(user_parts)},
+            ],
+            temperature=0.4,
+            max_tokens=4096,
+            json_mode=True,
+            usage_out=usage_out,
+        )
+    except Exception as exc:
+        record_token_usage(
+            provider="gemini",
+            model=model_used,
+            operation="scenario_suggestion",
+            status="error",
+            error_message=str(exc),
+            user_id=user_id,
+        )
+        raise
+
+    record_token_usage(
+        provider="gemini",
+        model=usage_out.get("model", model_used),
+        operation="scenario_suggestion",
+        prompt_tokens=usage_out.get("prompt_tokens", 0),
+        completion_tokens=usage_out.get("completion_tokens", 0),
+        total_tokens=usage_out.get("total_tokens", tokens),
+        latency_ms=latency_ms,
+        status="success",
+        user_id=user_id,
     )
 
     fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", raw_text, re.DOTALL)
