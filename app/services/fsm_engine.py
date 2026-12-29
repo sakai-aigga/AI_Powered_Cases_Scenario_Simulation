@@ -23,6 +23,33 @@ from app.services.chat_service import build_bounded_chat_messages, generate_chat
 CONFIDENCE_THRESHOLD = 0.55
 
 
+def extract_persona_label(state) -> str:
+    """Derives short role label from the scenario state's persona_prompt or name."""
+    if not state:
+        return "Roleplay Partner"
+    prompt = (getattr(state, "persona_prompt", None) or "").strip()
+    if prompt:
+        # Match common authoring patterns like "You are a/an/the <Role>...", "Act as <Role>..."
+        m = re.search(
+            r"\b(?:you\s+are|act\s+as|roleplay\s+as|play\s+the\s+role\s+of|respond\s+as)\s+(?:a|an|the)?\s*([^.,;:\n]+)",
+            prompt,
+            flags=re.IGNORECASE,
+        )
+        if m:
+            role = m.group(1).strip()
+            # Stop before trailing clause words
+            role = re.split(
+                r"\s+(?:who|that|in|at|facing|dealing|handling|trying|responsible|concerned|worried|managing|working|with|from|during|under|about|because|after|before)\b",
+                role,
+                maxsplit=1,
+                flags=re.IGNORECASE,
+            )[0].strip(" -–—")
+            if 2 <= len(role) <= 45:
+                return role if role.isupper() else role.title()
+    state_name = (getattr(state, "name", None) or "").strip()
+    return state_name[:45] if state_name else "Roleplay Partner"
+
+
 def _extract_json_object(raw_text: str):
     if not raw_text:
         return None
@@ -36,10 +63,10 @@ def _extract_json_object(raw_text: str):
     return json.loads(candidate)
 
 
-def _classify_student_intent(student_message: str, allowed_intents: list):
-    """Classifies student message against the closed transition alphabet Sigma.
+def _classify_student_intent(student_message: str, allowed_intents: list, session_id=None, user_id=None):
+    """Classifies student message against the closed transition alphabet, Sigma.
 
-    Receives ONLY the student message and allowed intent labels (no rubric weights).
+    Receives the student message and allowed intent labels.
     """
     if not allowed_intents:
         return {"intent": None, "confidence": 0.0}
@@ -62,6 +89,9 @@ def _classify_student_intent(student_message: str, allowed_intents: list):
         ],
         temperature_override=0.1,
         max_tokens_override=100,
+        operation="intent_classification",
+        session_id=session_id,
+        user_id=user_id,
     )
 
     if not err and raw_reply:
@@ -118,6 +148,7 @@ def _apply_variable_mutations(session_id, mutations: dict):
 
 
 def _build_var_narrative_context(session_id) -> str:
+    """Returns qualitative mood/situation cues and less of numbers and stats"""
     session_vars = SessionVariable.query.filter_by(session_id=session_id).all()
     if not session_vars:
         return ""
@@ -129,9 +160,60 @@ def _build_var_narrative_context(session_id) -> str:
         min_v = float(sv.variable.min_value)
         max_v = float(sv.variable.max_value)
         ratio = (val - min_v) / (max_v - min_v) if max_v > min_v else 0.5
-        level = "high" if ratio >= 0.67 else ("moderate" if ratio >= 0.33 else "low")
-        parts.append(f"{sv.variable.var_name}: {level} ({val:.0f}/{max_v:.0f})")
+        level = "strong" if ratio >= 0.67 else ("mixed" if ratio >= 0.33 else "low")
+        parts.append(f"{sv.variable.var_name} feels {level}")
     return ", ".join(parts)
+
+
+def generate_opening_persona_message(sim_session: SimulationSession):
+    """generates persona greeting
+    student acts as a consultant while the LLM roleplays the defined character.
+    """
+    current_state = db.session.get(State, sim_session.current_state_id)
+    scenario = db.session.get(Scenario, sim_session.scenario_id)
+    if not current_state or not scenario:
+        return None, "Scenario or initial state not found."
+
+    var_context = _build_var_narrative_context(sim_session.session_id)
+    persona_directive = current_state.persona_prompt or ""
+    if var_context:
+        persona_directive += f"\nInternal mood/context (do NOT mention numbers or ratings directly): {var_context}"
+    persona_directive += (
+        "\nThis is the start of the conversation. Greet the consultant naturally in 1 to 3 short sentences, "
+        "briefly say who you are and what's on your mind right now, and invite their thoughts."
+    )
+
+    bounded_messages = build_bounded_chat_messages(
+        scenario_title=scenario.title or "",
+        scenario_description=scenario.description or "",
+        state_name=current_state.name or "",
+        persona_prompt=persona_directive,
+        history_messages=[],
+    )
+    bounded_messages.append({
+        "role": "user",
+        "content": "Please open the roleplay with your greeting and role introduction.",
+    })
+
+    reply_text, tokens_used, _, _, err = generate_chat_completion(
+        bounded_messages,
+        operation="opening_greeting",
+        session_id=sim_session.session_id,
+        user_id=sim_session.student_id,
+    )
+    if err or not reply_text:
+        return None, err or "Could not generate opening greeting."
+
+    msg = ChatMessage(
+        session_id=sim_session.session_id,
+        state_id=current_state.state_id,
+        sender="persona",
+        content=reply_text,
+        tokens_used=tokens_used,
+    )
+    db.session.add(msg)
+    db.session.commit()
+    return msg, None
 
 
 def process_student_turn(session_id, student_message: str):
@@ -165,7 +247,12 @@ def process_student_turn(session_id, student_message: str):
     ).all()
     allowed_intents = [t.trigger_rule for t in outgoing]
 
-    classification = _classify_student_intent(student_message, allowed_intents)
+    classification = _classify_student_intent(
+        student_message,
+        allowed_intents,
+        session_id=sim_session.session_id,
+        user_id=sim_session.student_id,
+    )
     intent_label = classification.get("intent")
     confidence = float(classification.get("confidence", 0.0))
 
@@ -194,11 +281,11 @@ def process_student_turn(session_id, student_message: str):
     var_context = _build_var_narrative_context(sim_session.session_id)
     persona_directive = target_state.persona_prompt or ""
     if var_context:
-        persona_directive += f"\nCurrent Case Factors: {var_context}"
+        persona_directive += f"\nInternal mood/context (do NOT mention numbers or ratings directly): {var_context}"
     if needs_clarification:
         persona_directive += (
-            "\nNote: The student's choice was unclear for this stage. "
-            "Stay in character and ask them to clarify their concrete proposal or decision."
+            "\nNote: It's not quite clear what the consultant is suggesting yet. "
+            "Stay in character and gently ask a short follow-up question to understand what they recommend—do not list options."
         )
 
     bounded_messages = build_bounded_chat_messages(
@@ -209,7 +296,12 @@ def process_student_turn(session_id, student_message: str):
         history_messages=history,
     )
 
-    reply_text, tokens_used, provider_used, latency_ms, err = generate_chat_completion(bounded_messages)
+    reply_text, tokens_used, provider_used, latency_ms, err = generate_chat_completion(
+        bounded_messages,
+        operation="chat_reply",
+        session_id=sim_session.session_id,
+        user_id=sim_session.student_id,
+    )
     if err or not reply_text:
         db.session.commit()
         return {"error": err or "Unable to generate a response right now."}
@@ -235,6 +327,7 @@ def process_student_turn(session_id, student_message: str):
 
     return {
         "persona_reply": reply_text,
+        "persona_label": extract_persona_label(target_state),
         "state_name": target_state.name,
         "state_type": target_state.state_type,
         "intent_detected": intent_label,
