@@ -37,22 +37,10 @@
             </div>
 
             <!-- External APIs Highlight -->
-            <section class="admin-metrics-grid" style="margin-bottom: 18px;">
+            <section class="admin-metrics-grid" style="margin-bottom: 18px; grid-template-columns: minmax(220px, 320px);">
                 <div class="admin-metric-card">
-                    <span class="metric-num">{{ "{:,}".format(external_summary.gemini_today_tokens) }}</span>
-                    <span class="metric-lbl">Gemini Today ({{ external_summary.gemini_today_requests }} reqs)</span>
-                </div>
-                <div class="admin-metric-card">
-                    <span class="metric-num">{{ "{:,}".format(external_summary.groq_today_tokens) }}</span>
-                    <span class="metric-lbl">Groq Today ({{ external_summary.groq_today_requests }} reqs)</span>
-                </div>
-                <div class="admin-metric-card">
-                    <span class="metric-num">{{ "{:,}".format(external_summary.gemini_tokens) }}</span>
-                    <span class="metric-lbl">Gemini All-Time ({{ external_summary.gemini_requests }} reqs)</span>
-                </div>
-                <div class="admin-metric-card">
-                    <span class="metric-num">{{ "{:,}".format(external_summary.groq_tokens) }}</span>
-                    <span class="metric-lbl">Groq All-Time ({{ external_summary.groq_requests }} reqs)</span>
+                    <span class="metric-num">{{ "{:,}".format(external_summary.total_tokens) }}</span>
+                    <span class="metric-lbl">Total External API Tokens Used ({{ external_summary.total_requests }} reqs)</span>
                 </div>
             </section>
 
@@ -81,7 +69,6 @@
                         </div>
                         <div style="margin-left: auto; display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: #334155;">
                             <span><strong>Filtered Total:</strong> {{ "{:,}".format(stats.total_tokens) }} tokens</span>
-                            <span><strong>Prompt:</strong> {{ "{:,}".format(stats.prompt_tokens) }}</span>
                             <span><strong>Completion:</strong> {{ "{:,}".format(stats.completion_tokens) }}</span>
                             <span><strong>Requests:</strong> {{ stats.total_requests }} ({{ stats.error_requests }} errors)</span>
                             <span><strong>Avg Latency:</strong> {{ stats.avg_latency_ms }} ms</span>
@@ -104,7 +91,6 @@
                                 <th>Type</th>
                                 <th>Requests</th>
                                 <th>Errors</th>
-                                <th>Prompt Tokens</th>
                                 <th>Completion Tokens</th>
                                 <th>Total Tokens</th>
                                 <th>Avg Latency</th>
@@ -124,14 +110,13 @@
                                 </td>
                                 <td>{{ row.requests }}</td>
                                 <td>{{ row.errors }}</td>
-                                <td>{{ "{:,}".format(row.prompt_tokens) }}</td>
                                 <td>{{ "{:,}".format(row.completion_tokens) }}</td>
                                 <td><strong>{{ "{:,}".format(row.total_tokens) }}</strong></td>
                                 <td>{{ row.avg_latency_ms }} ms</td>
                             </tr>
                             {% else %}
                             <tr>
-                                <td colspan="9" class="text-muted">No LLM API usage recorded for this filter.</td>
+                                <td colspan="8" class="text-muted">No LLM API usage recorded for this filter.</td>
                             </tr>
                             {% endfor %}
                         </tbody>
@@ -139,77 +124,40 @@
                 </div>
             </section>
 
-            <div class="form-row-2" style="margin-bottom: 20px; align-items: start;">
-                <!-- Breakdown by Operation -->
-                <section class="panel">
-                    <div class="panel-header">
-                        <h2>Usage by Feature / Operation</h2>
-                    </div>
-                    <div class="panel-body" style="overflow-x: auto;">
-                        <table class="data-table">
-                            <thead>
-                                <tr>
-                                    <th>Operation</th>
-                                    <th>Requests</th>
-                                    <th>Prompt</th>
-                                    <th>Completion</th>
-                                    <th>Total</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for op in by_operation %}
-                                <tr>
-                                    <td><code>{{ op.operation }}</code></td>
-                                    <td>{{ op.requests }}</td>
-                                    <td>{{ "{:,}".format(op.prompt_tokens) }}</td>
-                                    <td>{{ "{:,}".format(op.completion_tokens) }}</td>
-                                    <td><strong>{{ "{:,}".format(op.total_tokens) }}</strong></td>
-                                </tr>
-                                {% else %}
-                                <tr>
-                                    <td colspan="5" class="text-muted">No operations recorded yet.</td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </section>
-
-                <!-- Daily Usage -->
-                <section class="panel">
-                    <div class="panel-header">
-                        <h2>Daily Usage (Last 14 Days)</h2>
-                    </div>
-                    <div class="panel-body" style="overflow-x: auto;">
-                        <table class="data-table">
-                            <thead>
-                                <tr>
-                                    <th>Date (UTC)</th>
-                                    <th>Requests</th>
-                                    <th>Gemini</th>
-                                    <th>Groq</th>
-                                    <th>Total Tokens</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for d in daily_usage %}
-                                <tr>
-                                    <td>{{ d.date }}</td>
-                                    <td>{{ d.requests }}</td>
-                                    <td>{{ "{:,}".format(d.gemini_tokens) }}</td>
-                                    <td>{{ "{:,}".format(d.groq_tokens) }}</td>
-                                    <td><strong>{{ "{:,}".format(d.total_tokens) }}</strong></td>
-                                </tr>
-                                {% else %}
-                                <tr>
-                                    <td colspan="5" class="text-muted">No daily usage recorded yet.</td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </section>
-            </div>
+            <!-- Daily Usage -->
+            <section class="panel" style="margin-bottom: 20px;">
+                <div class="panel-header">
+                    <h2>Daily Usage (Last 14 Days)</h2>
+                </div>
+                <div class="panel-body" style="overflow-x: auto;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Date (UTC)</th>
+                                <th>Requests</th>
+                                <th>Gemini</th>
+                                <th>Groq</th>
+                                <th>Total Tokens</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for d in daily_usage %}
+                            <tr>
+                                <td>{{ d.date }}</td>
+                                <td>{{ d.requests }}</td>
+                                <td>{{ "{:,}".format(d.gemini_tokens) }}</td>
+                                <td>{{ "{:,}".format(d.groq_tokens) }}</td>
+                                <td><strong>{{ "{:,}".format(d.total_tokens) }}</strong></td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="5" class="text-muted">No daily usage recorded yet.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
 
             <!-- Recent API Calls -->
             <section class="panel">
@@ -224,7 +172,6 @@
                                 <th>Provider</th>
                                 <th>Model</th>
                                 <th>Operation</th>
-                                <th>Prompt</th>
                                 <th>Completion</th>
                                 <th>Total</th>
                                 <th>Latency</th>
@@ -238,7 +185,6 @@
                                 <td><strong>{{ log.provider|upper }}</strong></td>
                                 <td><code>{{ log.model }}</code></td>
                                 <td><code>{{ log.operation }}</code></td>
-                                <td>{{ "{:,}".format(log.prompt_tokens) }}</td>
                                 <td>{{ "{:,}".format(log.completion_tokens) }}</td>
                                 <td><strong>{{ "{:,}".format(log.total_tokens) }}</strong></td>
                                 <td>{{ log.latency_ms }} ms</td>
@@ -252,7 +198,7 @@
                             </tr>
                             {% else %}
                             <tr>
-                                <td colspan="9" class="text-muted">No API call logs found for this filter.</td>
+                                <td colspan="8" class="text-muted">No API call logs found for this filter.</td>
                             </tr>
                             {% endfor %}
                         </tbody>
